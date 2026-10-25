@@ -1,5 +1,8 @@
-import { type FormEvent, type ReactNode, useState } from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { ClerkProvider, Show, SignIn, SignUp, useClerk, useUser } from '@clerk/react';
+import { publishableKeyFromHost } from '@clerk/react/internal';
+import { shadcn } from '@clerk/themes';
+import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -20,6 +23,7 @@ import type { CropAdvice, CropGuide, WeatherReport } from '@workspace/api-client
 import { ArrowRight, CloudSun, Droplets, Leaf, MapPin, Menu, Search, Sprout, Wind, X, Sun, CloudRain, CircleAlert, LoaderCircle, BarChart3 } from 'lucide-react';
 import {
   Link,
+  Redirect,
   Route,
   Switch,
   useLocation,
@@ -27,6 +31,73 @@ import {
 } from 'wouter';
 
 const queryClient = new QueryClient();
+const basePath = import.meta.env.BASE_URL.replace(/\/$/, '');
+
+const clerkPubKey = publishableKeyFromHost(
+  window.location.hostname,
+  import.meta.env.VITE_CLERK_PUBLISHABLE_KEY,
+);
+
+const clerkProxyUrl = import.meta.env.VITE_CLERK_PROXY_URL;
+
+function stripBase(path: string): string {
+  return basePath && path.startsWith(basePath)
+    ? path.slice(basePath.length) || '/'
+    : path;
+}
+
+if (!clerkPubKey) {
+  throw new Error('Missing VITE_CLERK_PUBLISHABLE_KEY in .env file');
+}
+
+const clerkAppearance = {
+  theme: shadcn,
+  cssLayerName: 'clerk',
+  options: {
+    logoPlacement: 'inside' as const,
+    logoLinkUrl: basePath || '/',
+    logoImageUrl: `${window.location.origin}${basePath}/logo.svg`,
+  },
+  variables: {
+    colorPrimary: '#317349',
+    colorForeground: '#28422f',
+    colorMutedForeground: '#687868',
+    colorDanger: '#a44734',
+    colorBackground: '#fffdf5',
+    colorInput: '#fffefa',
+    colorInputForeground: '#273d2f',
+    colorNeutral: '#71836d',
+    fontFamily: '"DM Sans", "Noto Sans Devanagari", sans-serif',
+    borderRadius: '1rem',
+  },
+  elements: {
+    rootBox: 'w-full flex justify-center',
+    cardBox: 'bg-[#fffdf5] rounded-2xl w-[440px] max-w-full overflow-hidden shadow-[0_18px_55px_rgba(54,74,46,0.12)]',
+    card: '!shadow-none !border-0 !bg-transparent !rounded-none',
+    footer: '!shadow-none !border-0 !bg-transparent !rounded-none',
+    headerTitle: '!text-[#24452e] font-bold',
+    headerSubtitle: '!text-[#607260]',
+    socialButtonsBlockButtonText: '!text-[#304c35]',
+    formFieldLabel: '!text-[#35523b]',
+    footerActionLink: '!text-[#2f6a41] font-bold',
+    footerActionText: '!text-[#6b776a]',
+    dividerText: '!text-[#697669]',
+    identityPreviewEditButton: '!text-[#2f6a41]',
+    formFieldSuccessText: '!text-[#2f6a41]',
+    alertText: '!text-[#4d604d]',
+    logoBox: 'mx-auto',
+    logoImage: 'rounded-xl',
+    socialButtonsBlockButton: 'border-[#d9dfcf] bg-[#fffefa] rounded-xl',
+    formButtonPrimary: 'bg-[#317349] hover:bg-[#285f3d] !text-white rounded-xl',
+    formFieldInput: 'bg-[#fffefa] border-[#d9dfcf] !text-[#293c2c] rounded-xl shadow-none',
+    footerAction: 'text-[#6b776a]',
+    dividerLine: 'bg-[#e5e3d8]',
+    alert: 'bg-[#fbf3df] border-[#ead8b5]',
+    otpCodeFieldInput: 'border-[#d9dfcf] text-[#293c2c]',
+    formFieldRow: 'text-[#35523b]',
+    main: 'text-[#28422f]',
+  },
+};
 
 type Language = 'en' | 'hi';
 const navItems = [
@@ -52,11 +123,20 @@ function Shell({ children, language, setLanguage }: { children: ReactNode; langu
           {navItems.map(({ href, en, hi, icon: Icon }) => <Link key={href} href={href} aria-current={location === href ? 'page' : undefined} className="nav-link flex min-h-11 items-center gap-2 rounded-xl px-3 text-[13px] font-semibold" data-testid={`link-nav-${href.slice(1) || 'home'}`}><Icon size={16} />{text(language, en, hi)}</Link>)}
         </nav>
         <div className="flex items-center gap-2">
+          <div className="hidden items-center gap-1 sm:flex">
+            <Show when="signed-out">
+              <Link href="/sign-in" className="nav-link flex min-h-11 items-center rounded-xl px-3 text-sm font-semibold" data-testid="link-sign-in">{text(language, 'Sign in', 'साइन इन')}</Link>
+              <Link href="/sign-up" className="primary-btn inline-flex min-h-11 items-center" data-testid="link-sign-up">{text(language, 'Create account', 'खाता बनाएँ')}</Link>
+            </Show>
+            <Show when="signed-in">
+              <Link href="/account" className="primary-btn inline-flex min-h-11 items-center" data-testid="link-account">{text(language, 'My account', 'मेरा खाता')}</Link>
+            </Show>
+          </div>
           <button type="button" onClick={() => setLanguage(language === 'en' ? 'hi' : 'en')} className="min-h-11 rounded-full border border-[#d8ddca] bg-[#f1f4e9] px-4 text-sm font-bold text-[#31563a]" aria-label={language === 'en' ? 'Switch language to Hindi' : 'Switch language to English'} data-testid="button-language-toggle">{language === 'en' ? 'हिन्दी' : 'English'}</button>
           <button type="button" aria-label="Open navigation" onClick={() => setMenuOpen(!menuOpen)} className="flex h-11 w-11 items-center justify-center rounded-xl border border-[#e4e0d2] md:hidden" data-testid="button-menu">{menuOpen ? <X size={19} /> : <Menu size={19} />}</button>
         </div>
       </div>
-      {menuOpen && <nav className="border-t border-[#e5e1d2] bg-[#faf9ef] px-4 py-2 md:hidden" aria-label="Mobile navigation">{navItems.map(({ href, en, hi, icon: Icon }) => <Link onClick={() => setMenuOpen(false)} key={href} href={href} aria-current={location === href ? 'page' : undefined} className="nav-link flex min-h-12 items-center gap-3 rounded-xl px-3 text-sm font-semibold"><Icon size={18} />{text(language, en, hi)}</Link>)}</nav>}
+      {menuOpen && <nav className="border-t border-[#e5e1d2] bg-[#faf9ef] px-4 py-2 md:hidden" aria-label="Mobile navigation">{navItems.map(({ href, en, hi, icon: Icon }) => <Link onClick={() => setMenuOpen(false)} key={href} href={href} aria-current={location === href ? 'page' : undefined} className="nav-link flex min-h-12 items-center gap-3 rounded-xl px-3 text-sm font-semibold"><Icon size={18} />{text(language, en, hi)}</Link>)}<div className="mt-2 border-t border-[#e5e1d2] pt-2"><Show when="signed-out"><Link onClick={() => setMenuOpen(false)} href="/sign-in" className="nav-link flex min-h-12 items-center rounded-xl px-3 text-sm font-semibold" data-testid="mobile-link-sign-in">{text(language, 'Sign in', 'साइन इन')}</Link><Link onClick={() => setMenuOpen(false)} href="/sign-up" className="primary-btn mt-1 flex min-h-11 items-center justify-center" data-testid="mobile-link-sign-up">{text(language, 'Create account', 'खाता बनाएँ')}</Link></Show><Show when="signed-in"><Link onClick={() => setMenuOpen(false)} href="/account" className="nav-link flex min-h-12 items-center rounded-xl px-3 text-sm font-semibold" data-testid="mobile-link-account">{text(language, 'My account', 'मेरा खाता')}</Link></Show></div></nav>}
     </header>
     <main>{children}</main>
     <nav className="bottom-nav fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-[#e4dfce] bg-[#faf9ef]/95 px-1 pb-[env(safe-area-inset-bottom)] pt-2 backdrop-blur-md" aria-label="Primary navigation">
@@ -217,19 +297,188 @@ function Router() {
   const [language, setLanguage] = useState<Language>(() => localStorage.getItem('khetsathi-language') === 'hi' ? 'hi' : 'en');
   const changeLanguage = (next: Language) => { localStorage.setItem('khetsathi-language', next); setLanguage(next); };
   return (
-    <Shell language={language} setLanguage={changeLanguage}>
-      <RoutedErrorBoundary>
-        <Switch>
-          <Route path="/"><Home language={language} /></Route>
-          <Route path="/crop-guide"><CropGuides language={language} /></Route>
-          <Route path="/weather"><WeatherPage language={language} /></Route>
-          <Route path="/crop-problems"><CropProblems language={language} /></Route>
-          <Route path="/mandi-prices"><MandiPage language={language} /></Route>
-          <Route component={NotFound} />
-        </Switch>
-      </RoutedErrorBoundary>
-    </Shell>
+    <RoutedErrorBoundary>
+      <Switch>
+        <Route path="/sign-in/*?" component={SignInPage} />
+        <Route path="/sign-up/*?" component={SignUpPage} />
+        <Route path="/">
+          <AppPage language={language} setLanguage={changeLanguage}>
+            <HomeRedirect language={language} />
+          </AppPage>
+        </Route>
+        <Route path="/crop-guide">
+          <AppPage language={language} setLanguage={changeLanguage}>
+            <CropGuides language={language} />
+          </AppPage>
+        </Route>
+        <Route path="/weather">
+          <AppPage language={language} setLanguage={changeLanguage}>
+            <WeatherPage language={language} />
+          </AppPage>
+        </Route>
+        <Route path="/crop-problems">
+          <AppPage language={language} setLanguage={changeLanguage}>
+            <CropProblems language={language} />
+          </AppPage>
+        </Route>
+        <Route path="/mandi-prices">
+          <AppPage language={language} setLanguage={changeLanguage}>
+            <MandiPage language={language} />
+          </AppPage>
+        </Route>
+        <Route path="/account">
+          <AppPage language={language} setLanguage={changeLanguage}>
+            <AccountPage language={language} />
+          </AppPage>
+        </Route>
+        <Route>
+          <AppPage language={language} setLanguage={changeLanguage}>
+            <NotFound />
+          </AppPage>
+        </Route>
+      </Switch>
+    </RoutedErrorBoundary>
   );
+}
+
+function AppPage({
+  children,
+  language,
+  setLanguage,
+}: {
+  children: ReactNode;
+  language: Language;
+  setLanguage: (language: Language) => void;
+}) {
+  return <Shell language={language} setLanguage={setLanguage}>{children}</Shell>;
+}
+
+function HomeRedirect({ language }: { language: Language }) {
+  return (
+    <>
+      <Show when="signed-in">
+        <Redirect to="/account" />
+      </Show>
+      <Show when="signed-out">
+        <Home language={language} />
+      </Show>
+    </>
+  );
+}
+
+function AuthPageFrame({ children }: { children: ReactNode }) {
+  return (
+    <main className="flex min-h-[100dvh] flex-col items-center justify-center bg-[#f8f6e9] px-4 py-10">
+      <Link href="/" className="mb-6 inline-flex items-center gap-3 rounded-xl" data-testid="link-auth-brand">
+        <span className="brand-mark flex h-11 w-11 items-center justify-center rounded-[15px]">
+          <Sprout size={24} strokeWidth={2.2} />
+        </span>
+        <span className="leading-tight">
+          <span className="block font-bold tracking-tight text-[#25452f]">KhetSathi</span>
+          <span className="text-[11px] text-[#78836f]">खेती का साथी</span>
+        </span>
+      </Link>
+      <div className="w-full max-w-[440px]">{children}</div>
+      <Link href="/" className="quiet-link mt-6 flex min-h-11 items-center px-3 text-sm font-semibold" data-testid="link-back-home">
+        {text(localStorage.getItem('khetsathi-language') === 'hi' ? 'hi' : 'en', 'Back to KhetSathi', 'KhetSathi पर वापस जाएँ')}
+      </Link>
+    </main>
+  );
+}
+
+function SignInPage() {
+  return (
+    <AuthPageFrame>
+      <SignIn
+        routing="path"
+        path={`${basePath}/sign-in`}
+        signUpUrl={`${basePath}/sign-up`}
+      />
+    </AuthPageFrame>
+  );
+}
+
+function SignUpPage() {
+  return (
+    <AuthPageFrame>
+      <SignUp
+        routing="path"
+        path={`${basePath}/sign-up`}
+        signInUrl={`${basePath}/sign-in`}
+      />
+    </AuthPageFrame>
+  );
+}
+
+function AccountPage({ language }: { language: Language }) {
+  const { isLoaded, isSignedIn, user } = useUser();
+  const { signOut } = useClerk();
+
+  if (!isLoaded) {
+    return (
+      <div className="page-wrap">
+        <StatePanel
+          kind="loading"
+          message={text(language, 'Loading your account…', 'आपका खाता लोड हो रहा है…')}
+        />
+      </div>
+    );
+  }
+
+  if (!isSignedIn || !user) {
+    return <Redirect to="/" />;
+  }
+
+  const fullName = [user.firstName, user.lastName].filter(Boolean).join(' ');
+  const email = user.primaryEmailAddress?.emailAddress;
+
+  return (
+    <div className="page-wrap">
+      <PageHeading
+        eyebrow={text(language, 'Your space', 'आपका खाता')}
+        title={text(language, 'My account', 'मेरा खाता')}
+        description={text(language, 'Your KhetSathi sign-in details.', 'आपकी KhetSathi साइन-इन जानकारी।')}
+      />
+      <section className="soft-card mx-auto max-w-2xl rounded-2xl p-6 md:p-8" data-testid="account-profile">
+        <div className="flex items-center gap-4">
+          {user.imageUrl
+            ? <img src={user.imageUrl} alt="" className="h-14 w-14 rounded-full object-cover" />
+            : <span className="flex h-14 w-14 items-center justify-center rounded-full bg-[#e8efdf] text-xl font-bold text-[#315f3d]">{(fullName || email || 'K').charAt(0).toUpperCase()}</span>}
+          <div>
+            <h2 className="text-xl font-bold text-[#294833]">{fullName || text(language, 'Welcome to KhetSathi', 'KhetSathi में आपका स्वागत है')}</h2>
+            {email && <p className="mt-1 text-sm text-[#687567]">{email}</p>}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => void signOut({ redirectUrl: basePath || '/' })}
+          className="secondary-btn mt-7 inline-flex min-h-11 items-center justify-center"
+          data-testid="button-sign-out"
+        >
+          {text(language, 'Sign out', 'साइन आउट')}
+        </button>
+      </section>
+    </div>
+  );
+}
+
+function ClerkQueryClientCacheInvalidator() {
+  const { addListener } = useClerk();
+  const currentQueryClient = useQueryClient();
+  const previousUserId = useRef<string | null | undefined>(undefined);
+
+  useEffect(() => {
+    const unsubscribe = addListener(({ user }) => {
+      const userId = user?.id ?? null;
+      if (previousUserId.current !== undefined && previousUserId.current !== userId) {
+        currentQueryClient.clear();
+      }
+      previousUserId.current = userId;
+    });
+    return unsubscribe;
+  }, [addListener, currentQueryClient]);
+
+  return null;
 }
 
 function RoutedErrorBoundary({ children }: { children: ReactNode }) {
@@ -237,16 +486,49 @@ function RoutedErrorBoundary({ children }: { children: ReactNode }) {
   return <ErrorBoundary resetKey={location}>{children}</ErrorBoundary>;
 }
 
+function ClerkProviderWithRoutes() {
+  const [, setLocation] = useLocation();
+
+  return (
+    <ClerkProvider
+      publishableKey={clerkPubKey}
+      proxyUrl={clerkProxyUrl}
+      appearance={clerkAppearance}
+      signInUrl={`${basePath}/sign-in`}
+      signUpUrl={`${basePath}/sign-up`}
+      localization={{
+        signIn: {
+          start: {
+            title: 'Welcome back to KhetSathi',
+            subtitle: 'Sign in to open your account',
+          },
+        },
+        signUp: {
+          start: {
+            title: 'Create your KhetSathi account',
+            subtitle: 'A simple place for your farming information',
+          },
+        },
+      }}
+      routerPush={(to) => setLocation(stripBase(to))}
+      routerReplace={(to) => setLocation(stripBase(to), { replace: true })}
+    >
+      <QueryClientProvider client={queryClient}>
+        <ClerkQueryClientCacheInvalidator />
+        <TooltipProvider>
+          <Router />
+          <Toaster />
+        </TooltipProvider>
+      </QueryClientProvider>
+    </ClerkProvider>
+  );
+}
+
 function App() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <TooltipProvider>
-        <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}>
-          <Router />
-        </WouterRouter>
-        <Toaster />
-      </TooltipProvider>
-    </QueryClientProvider>
+    <WouterRouter base={basePath}>
+      <ClerkProviderWithRoutes />
+    </WouterRouter>
   );
 }
 
