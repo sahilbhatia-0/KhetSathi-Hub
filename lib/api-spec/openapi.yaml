@@ -10,6 +10,12 @@ servers:
 tags:
   - name: health
     description: Health operations
+  - name: farming
+    description: Crop information and general crop guidance
+  - name: weather
+    description: Live weather forecasts
+  - name: markets
+    description: Government-reported mandi prices
 paths:
   /healthz:
     get:
@@ -24,6 +30,94 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /crop-guides:
+    get:
+      operationId: listCropGuides
+      tags: [farming]
+      summary: List practical crop guides
+      responses:
+        "200":
+          description: Bilingual crop guides
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/CropGuide"
+  /crop-advice:
+    post:
+      operationId: getCropAdvice
+      tags: [farming]
+      summary: Get general next steps for a described crop problem
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CropAdviceInput"
+      responses:
+        "200":
+          description: General, non-diagnostic crop guidance
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CropAdvice"
+        "400":
+          description: Invalid crop or problem description
+  /weather:
+    get:
+      operationId: getWeather
+      tags: [weather]
+      summary: Look up live weather and a five-day forecast for an Indian city
+      parameters:
+        - name: location
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 100
+      responses:
+        "200":
+          description: Live weather from Open-Meteo
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WeatherReport"
+        "400":
+          description: Invalid location
+        "404":
+          description: Location not found
+        "502":
+          description: Weather service unavailable
+  /mandi-prices:
+    get:
+      operationId: searchMandiPrices
+      tags: [markets]
+      summary: Search official mandi prices
+      parameters:
+        - name: crop
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 100
+        - name: market
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 100
+      responses:
+        "200":
+          description: Official mandi prices or a clear unavailable status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MandiPriceSearch"
+        "400":
+          description: Invalid crop or market
 components:
   schemas:
     HealthStatus:
@@ -33,4 +127,94 @@ components:
           type: string
       required:
         - status
+    CropGuide:
+      type: object
+      properties:
+        id: { type: string }
+        nameEnglish: { type: string }
+        nameHindi: { type: string }
+        seasonEnglish: { type: string }
+        seasonHindi: { type: string }
+        soilEnglish: { type: string }
+        soilHindi: { type: string }
+        irrigationEnglish: { type: string }
+        irrigationHindi: { type: string }
+        harvestEnglish: { type: string }
+        harvestHindi: { type: string }
+      required: [id, nameEnglish, nameHindi, seasonEnglish, seasonHindi, soilEnglish, soilHindi, irrigationEnglish, irrigationHindi, harvestEnglish, harvestHindi]
+    CropAdviceInput:
+      type: object
+      properties:
+        cropId: { type: string, minLength: 1, maxLength: 50 }
+        description: { type: string, minLength: 3, maxLength: 1000 }
+      required: [cropId, description]
+    CropAdvice:
+      type: object
+      properties:
+        titleEnglish: { type: string }
+        titleHindi: { type: string }
+        messageEnglish: { type: string }
+        messageHindi: { type: string }
+        stepsEnglish: { type: array, items: { type: string } }
+        stepsHindi: { type: array, items: { type: string } }
+        consultExpert: { type: boolean }
+        expertMessageEnglish: { type: string }
+        expertMessageHindi: { type: string }
+        disclaimerEnglish: { type: string }
+        disclaimerHindi: { type: string }
+      required: [titleEnglish, titleHindi, messageEnglish, messageHindi, stepsEnglish, stepsHindi, consultExpert, expertMessageEnglish, expertMessageHindi, disclaimerEnglish, disclaimerHindi]
+    WeatherDay:
+      type: object
+      properties:
+        date: { type: string }
+        conditionEnglish: { type: string }
+        conditionHindi: { type: string }
+        minCelsius: { type: number }
+        maxCelsius: { type: number }
+        rainChancePercent: { type: integer }
+      required: [date, conditionEnglish, conditionHindi, minCelsius, maxCelsius, rainChancePercent]
+    WeatherReport:
+      type: object
+      properties:
+        location: { type: string }
+        conditionEnglish: { type: string }
+        conditionHindi: { type: string }
+        temperatureCelsius: { type: number }
+        feelsLikeCelsius: { type: number }
+        humidityPercent: { type: integer }
+        windKph: { type: number }
+        observedAt: { type: string }
+        forecast:
+          type: array
+          items:
+            $ref: "#/components/schemas/WeatherDay"
+        source: { type: string }
+      required: [location, conditionEnglish, conditionHindi, temperatureCelsius, feelsLikeCelsius, humidityPercent, windKph, observedAt, forecast, source]
+    MandiPrice:
+      type: object
+      properties:
+        crop: { type: string }
+        market: { type: string }
+        district: { type: string }
+        state: { type: string }
+        variety: { type: string }
+        unit: { type: string }
+        minimumPrice: { type: number }
+        maximumPrice: { type: number }
+        modalPrice: { type: number }
+        updatedDate: { type: string }
+      required: [crop, market, district, state, variety, unit, minimumPrice, maximumPrice, modalPrice, updatedDate]
+    MandiPriceSearch:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [live, unavailable]
+        message: { type: string }
+        source: { type: string }
+        records:
+          type: array
+          items:
+            $ref: "#/components/schemas/MandiPrice"
+      required: [status, message, source, records]
 
