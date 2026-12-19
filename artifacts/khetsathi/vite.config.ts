@@ -1,10 +1,10 @@
 import path from 'path';
+import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig, loadEnv } from 'vite';
 
-import runtimeErrorOverlay from '@replit/vite-plugin-runtime-error-modal';
-
+const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const rawPort = process.env.PORT || '3000';
 const port = Number(rawPort);
 
@@ -13,7 +13,7 @@ if (Number.isNaN(port) || port <= 0) {
 }
 
 const rawBasePath = process.env.BASE_PATH;
-const envDir = path.resolve(import.meta.dirname, '..', '..');
+const envDir = path.resolve(currentDir, '..', '..');
 
 function normalizeEnvValue(name: string, raw: string | undefined): string {
   if (!raw) return '';
@@ -39,7 +39,10 @@ function normalizeEnvValue(name: string, raw: string | undefined): string {
 
 export default defineConfig(async ({ mode }) => {
   const fileEnv = loadEnv(mode, envDir, 'VITE_');
-  const basePath = rawBasePath || (mode === 'production' ? '/KhetSathi-Hub/' : '/');
+  const normalizedBasePath = rawBasePath?.trim();
+  const basePath = normalizedBasePath
+    ? `/${normalizedBasePath.replace(/^\/+|\/+$/g, '')}/`.replace(/^\/\/$/, '/')
+    : '/';
   const cleanClerkPubKey = normalizeEnvValue(
     'VITE_CLERK_PUBLISHABLE_KEY',
     process.env.VITE_CLERK_PUBLISHABLE_KEY ?? fileEnv.VITE_CLERK_PUBLISHABLE_KEY,
@@ -63,13 +66,19 @@ export default defineConfig(async ({ mode }) => {
   plugins: [
     react(),
     tailwindcss({ optimize: false }),
-    runtimeErrorOverlay(),
+    ...(process.env.REPL_ID !== undefined
+      ? [
+          await import('@replit/vite-plugin-runtime-error-modal').then((m) =>
+            m.default(),
+          ),
+        ]
+      : []),
     ...(process.env.NODE_ENV !== 'production' &&
     process.env.REPL_ID !== undefined
       ? [
           await import('@replit/vite-plugin-cartographer').then((m) =>
             m.cartographer({
-              root: path.resolve(import.meta.dirname, '..'),
+              root: path.resolve(currentDir, '..'),
             }),
           ),
           await import('@replit/vite-plugin-dev-banner').then((m) =>
@@ -80,20 +89,15 @@ export default defineConfig(async ({ mode }) => {
   ],
   resolve: {
     alias: {
-      '@': path.resolve(import.meta.dirname, 'src'),
-      '@assets': path.resolve(
-        import.meta.dirname,
-        '..',
-        '..',
-        'attached_assets',
-      ),
+      '@': path.resolve(currentDir, 'src'),
+      '@assets': path.resolve(currentDir, '..', '..', 'attached_assets'),
     },
     dedupe: ['react', 'react-dom', '@tanstack/react-query'],
   },
-  root: path.resolve(import.meta.dirname),
-  envDir: path.resolve(import.meta.dirname, '..', '..'),
+  root: currentDir,
+  envDir,
   build: {
-    outDir: path.resolve(import.meta.dirname, 'dist/public'),
+    outDir: path.resolve(currentDir, 'dist/public'),
     emptyOutDir: true,
   },
   server: {
@@ -104,7 +108,7 @@ export default defineConfig(async ({ mode }) => {
     hmr: false,
     fs: {
       strict: true,
-      allow: [path.resolve(import.meta.dirname, '..', '..')],
+      allow: [path.resolve(currentDir, '..', '..')],
     },
   },
   preview: {

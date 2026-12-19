@@ -109,6 +109,7 @@ app.use(express.urlencoded({ extended: true, limit: "8mb" }));
 
 if (process.env.CLERK_SECRET_KEY) {
   app.use(
+    "/api",
     clerkMiddleware((req) => {
       const explicitPk = process.env.CLERK_PUBLISHABLE_KEY?.trim();
       const hasValidExplicitPk = Boolean(

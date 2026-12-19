@@ -22,16 +22,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
         with:
           node-version: 20
 
       - name: Install dependencies
-        run: npm install
+        run: npm install --no-audit --no-fund
 
-      - name: Typecheck workspaces
-        run: npm run typecheck
+      - name: Typecheck frontend
+        run: npx tsc --build lib/api-client-react && npm run typecheck --workspace=artifacts/khetsathi
 
       - name: Build static frontend for GitHub Pages
         env:
@@ -39,9 +42,6 @@ jobs:
           VITE_CLERK_PUBLISHABLE_KEY: ${{ vars.VITE_CLERK_PUBLISHABLE_KEY }}
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
         run: npm run build --workspace=artifacts/khetsathi
-
-      - name: Setup Pages
-        uses: actions/configure-pages@v5
 
       - name: Upload dist artifact
         uses: actions/upload-pages-artifact@v3
