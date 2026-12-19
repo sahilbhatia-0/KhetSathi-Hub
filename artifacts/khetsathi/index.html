@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1" />
     <title>KhetSathi – Smart Farming Made Simple</title>
-    <meta name="description" content="KhetSathi is a simple, bilingual agricultural companion for Indian farmers with crop guides, 7-day weather forecasts, mandi prices, AI farming help, government schemes, and farm tracking." />
+    <meta name="description" content="KhetSathi is a simple, bilingual agricultural companion for Indian farmers with crop guides, crop problem help, 7-day weather forecasts, mandi prices, government schemes, and farm tracking." />
     <meta name="robots" content="index, follow" />
     <meta property="og:title" content="KhetSathi – Smart Farming Made Simple" />
     <meta property="og:description" content="Simple, bilingual agricultural information and tools for Indian farmers." />
@@ -12,7 +12,26 @@
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="KhetSathi – Smart Farming Made Simple" />
     <meta name="twitter:description" content="Simple, bilingual agricultural information and tools for Indian farmers." />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/svg+xml" href="%BASE_URL%favicon.svg" />
+    <script type="text/javascript">
+      // Restore clean URL after GitHub Pages 404.html redirect
+      (function (l) {
+        if (l.search[1] === '/') {
+          var decoded = l.search
+            .slice(1)
+            .split('&')
+            .map(function (s) {
+              return s.replace(/~and~/g, '&');
+            })
+            .join('?');
+          window.history.replaceState(
+            null,
+            null,
+            l.pathname.slice(0, -1) + decoded + l.hash
+          );
+        }
+      })(window.location);
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&family=Noto+Sans+Devanagari:wght@400;500;600;700&display=swap" rel="stylesheet">

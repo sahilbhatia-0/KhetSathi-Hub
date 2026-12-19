@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
+import { assetUrl } from '@/lib/i18n';
 
-const DESKTOP_LANDSCAPE = '/images/welcome_meadow_landscape_1797686618794.jpg';
-const MOBILE_LANDSCAPE = '/images/welcome_meadow_mobile_1797686620192.jpg';
+const DESKTOP_LANDSCAPE = assetUrl('images/welcome_meadow_landscape_1797686618794.jpg');
+const MOBILE_LANDSCAPE = assetUrl('images/welcome_meadow_mobile_1797686620192.jpg');
 
 interface GrassSpec {
   x: number;

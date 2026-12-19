@@ -19,6 +19,7 @@ import { apiFetch, text, type Language } from '@/lib/i18n';
 
 export type AuthViewMode = 'welcome' | 'login' | 'signup';
 type InternalAuthMode = AuthViewMode | 'forgot';
+const basePath = import.meta.env.BASE_URL.replace(/\/$/, '');
 
 function splitFullName(fullName: string): { firstName?: string; lastName?: string } {
   const parts = fullName.trim().split(/\s+/).filter(Boolean);
@@ -1110,7 +1111,7 @@ function SignUpForm({
             <>
               मैं{' '}
               <a
-                href="/terms"
+                href={`${basePath}/terms`}
                 onClick={onOpenPolicy('terms')}
                 className="font-semibold text-[#1A4B2C] underline underline-offset-2 hover:text-[#10331d]"
                 data-testid="link-signup-terms"
@@ -1119,7 +1120,7 @@ function SignUpForm({
               </a>{' '}
               और{' '}
               <a
-                href="/privacy-policy"
+                href={`${basePath}/privacy-policy`}
                 onClick={onOpenPolicy('privacy')}
                 className="font-semibold text-[#1A4B2C] underline underline-offset-2 hover:text-[#10331d]"
                 data-testid="link-signup-privacy"
@@ -1132,7 +1133,7 @@ function SignUpForm({
             <>
               I agree to the{' '}
               <a
-                href="/terms"
+                href={`${basePath}/terms`}
                 onClick={onOpenPolicy('terms')}
                 className="font-semibold text-[#1A4B2C] underline underline-offset-2 hover:text-[#10331d]"
                 data-testid="link-signup-terms"
@@ -1141,7 +1142,7 @@ function SignUpForm({
               </a>{' '}
               and{' '}
               <a
-                href="/privacy-policy"
+                href={`${basePath}/privacy-policy`}
                 onClick={onOpenPolicy('privacy')}
                 className="font-semibold text-[#1A4B2C] underline underline-offset-2 hover:text-[#10331d]"
                 data-testid="link-signup-privacy"

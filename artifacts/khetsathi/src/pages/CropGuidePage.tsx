@@ -3,7 +3,7 @@ import { getListCropGuidesQueryKey, useListCropGuides } from '@workspace/api-cli
 import type { CropGuide } from '@workspace/api-client-react';
 import { Search, Sprout } from 'lucide-react';
 import { PageHeading, StatePanel } from '@/components/Shared';
-import { text, type Language } from '@/lib/i18n';
+import { assetUrl, text, type Language } from '@/lib/i18n';
 
 interface ExtendedCropGuide extends CropGuide {
   category?: 'cereals' | 'pulses_oilseeds' | 'vegetables' | 'fruits_cash';
@@ -58,7 +58,7 @@ export function CropGuidePage({ language }: { language: Language }) {
         <div className="grid items-center md:grid-cols-[210px_1fr]">
           <div className="h-40 w-full bg-[#edf4e7] md:h-full">
             <img
-              src="/images/crop_care_leaves_1797494667693.jpg"
+              src={assetUrl('images/crop_care_leaves_1797494667693.jpg')}
               alt={text(language, 'Healthy green wheat and crop leaves illustration', 'स्वस्थ गेहूँ और फसल की पत्तियाँ')}
               referrerPolicy="no-referrer"
               className="h-40 w-full object-cover md:h-full"

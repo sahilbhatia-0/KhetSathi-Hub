@@ -17,7 +17,8 @@ import { Shell } from '@/components/Layout';
 import { PageHeading, StatePanel } from '@/components/Shared';
 import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { text, type Language } from '@/lib/i18n';
+import { setAuthTokenGetter } from '@workspace/api-client-react';
+import { setApiAuthTokenGetter, text, type Language } from '@/lib/i18n';
 import { CropGuidePage } from '@/pages/CropGuidePage';
 import { CropProblemHelpPage } from '@/pages/CropProblemHelpPage';
 import { HomePage } from '@/pages/HomePage';
@@ -394,7 +395,7 @@ function ClerkAccountPage({ language }: { language: Language }) {
           </button>
           <button
             type="button"
-            onClick={() => void signOut({ redirectUrl: basePath || '/' })}
+            onClick={() => void signOut({ redirectUrl: basePath ? `${basePath}/` : '/' })}
             className="primary-btn inline-flex min-h-11 items-center justify-center gap-2"
             data-testid="button-sign-out"
           >
@@ -405,6 +406,22 @@ function ClerkAccountPage({ language }: { language: Language }) {
       </section>
     </div>
   );
+}
+
+function ClerkApiTokenBridge() {
+  const { getToken, isSignedIn } = useAuth();
+
+  useEffect(() => {
+    const getter = isSignedIn ? () => getToken() : null;
+    setAuthTokenGetter(getter);
+    setApiAuthTokenGetter(getter);
+    return () => {
+      setAuthTokenGetter(null);
+      setApiAuthTokenGetter(null);
+    };
+  }, [getToken, isSignedIn]);
+
+  return null;
 }
 
 function ClerkQueryClientCacheInvalidator() {
@@ -453,7 +470,7 @@ function AppProviders({
       appearance={clerkAppearance}
       signInUrl={`${basePath}/sign-in`}
       signUpUrl={`${basePath}/sign-up`}
-      afterSignOutUrl={basePath || '/'}
+      afterSignOutUrl={basePath ? `${basePath}/` : '/'}
       localization={{
         signIn: {
           start: {
@@ -482,6 +499,7 @@ function AppProviders({
       }}
     >
       <QueryClientProvider client={queryClient}>
+        <ClerkApiTokenBridge />
         <ClerkQueryClientCacheInvalidator />
         <TooltipProvider>
           {children}

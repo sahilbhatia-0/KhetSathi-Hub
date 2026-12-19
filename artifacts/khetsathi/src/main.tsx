@@ -1,9 +1,14 @@
 import { createRoot } from 'react-dom/client';
+import { setBaseUrl } from '@workspace/api-client-react';
 
 import App from './App';
 import { ErrorBoundary } from '@/components/error-boundary';
+import { getApiBaseUrl } from '@/lib/i18n';
 
 import './index.css';
+
+const apiBaseUrl = getApiBaseUrl();
+setBaseUrl(apiBaseUrl || null);
 
 createRoot(document.getElementById('root')!, {
   // Keeps caught errors off reportError(), which would raise the dev overlay.

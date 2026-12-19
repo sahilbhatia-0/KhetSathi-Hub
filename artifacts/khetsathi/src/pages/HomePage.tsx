@@ -21,9 +21,9 @@ import {
 import { Link } from 'wouter';
 import { StatePanel } from '@/components/Shared';
 import { FARMING_TIPS, GOVERNMENT_SCHEMES } from '@/data/khetsathiData';
-import { text, type Language } from '@/lib/i18n';
+import { assetUrl, text, type Language } from '@/lib/i18n';
 
-const HERO_IMAGE_URL = '/assets/aistudio/56435896c788b4a9c3e921e3b184ebc4_803ef04c.jpg';
+const HERO_IMAGE_URL = assetUrl('assets/aistudio/56435896c788b4a9c3e921e3b184ebc4_803ef04c.jpg');
 
 export function HomePage({
   language,

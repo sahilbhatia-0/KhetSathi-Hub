@@ -67,7 +67,7 @@ function LogoutButton({
       type="button"
       onClick={() => {
         onDone?.();
-        void signOut({ redirectUrl: basePath || '/' });
+        void signOut({ redirectUrl: basePath ? `${basePath}/` : '/' });
       }}
       className={className}
       data-testid={testId}

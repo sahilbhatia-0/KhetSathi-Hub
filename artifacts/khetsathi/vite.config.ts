@@ -12,7 +12,7 @@ if (Number.isNaN(port) || port <= 0) {
   throw new Error(`Invalid PORT value: "${rawPort}"`);
 }
 
-const basePath = process.env.BASE_PATH || '/';
+const rawBasePath = process.env.BASE_PATH;
 const envDir = path.resolve(import.meta.dirname, '..', '..');
 
 function normalizeEnvValue(name: string, raw: string | undefined): string {
@@ -39,6 +39,7 @@ function normalizeEnvValue(name: string, raw: string | undefined): string {
 
 export default defineConfig(async ({ mode }) => {
   const fileEnv = loadEnv(mode, envDir, 'VITE_');
+  const basePath = rawBasePath || (mode === 'production' ? '/KhetSathi-Hub/' : '/');
   const cleanClerkPubKey = normalizeEnvValue(
     'VITE_CLERK_PUBLISHABLE_KEY',
     process.env.VITE_CLERK_PUBLISHABLE_KEY ?? fileEnv.VITE_CLERK_PUBLISHABLE_KEY,
@@ -47,12 +48,17 @@ export default defineConfig(async ({ mode }) => {
     'VITE_CLERK_PROXY_URL',
     process.env.VITE_CLERK_PROXY_URL ?? fileEnv.VITE_CLERK_PROXY_URL,
   );
+  const cleanApiBaseUrl = normalizeEnvValue(
+    'VITE_API_BASE_URL',
+    process.env.VITE_API_BASE_URL ?? fileEnv.VITE_API_BASE_URL,
+  ).replace(/\/+$/, '');
 
   return {
   base: basePath,
   define: {
     'import.meta.env.VITE_CLERK_PUBLISHABLE_KEY': JSON.stringify(cleanClerkPubKey),
     'import.meta.env.VITE_CLERK_PROXY_URL': JSON.stringify(cleanClerkProxyUrl),
+    'import.meta.env.VITE_API_BASE_URL': JSON.stringify(cleanApiBaseUrl),
   },
   plugins: [
     react(),
