@@ -1,23 +1,28 @@
-import { Card, CardContent } from '@/components/ui/card';
-import { AlertCircle } from 'lucide-react';
+import { Sprout } from 'lucide-react';
+import { Link } from 'wouter';
+import { text, type Language } from '@/lib/i18n';
 
-export default function NotFound() {
+export default function NotFound({ language = 'en' }: { language?: Language }) {
   return (
-    <div className="min-h-screen w-full flex items-center justify-center bg-gray-50">
-      <Card className="w-full max-w-md mx-4">
-        <CardContent className="pt-6">
-          <div className="flex mb-4 gap-2">
-            <AlertCircle className="h-8 w-8 text-red-500" />
-            <h1 className="text-2xl font-bold text-gray-900">
-              404 Page Not Found
-            </h1>
-          </div>
-
-          <p className="mt-4 text-sm text-gray-600">
-            Did you forget to add the page to the router?
-          </p>
-        </CardContent>
-      </Card>
+    <div className="page-wrap flex min-h-[60dvh] items-center justify-center">
+      <div className="soft-card w-full max-w-md rounded-2xl p-7 text-center">
+        <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-[#edf4e7] text-[#285C3A]">
+          <Sprout size={24} />
+        </div>
+        <h1 className="text-xl font-extrabold text-[#285C3A]">
+          {text(language, 'Page Not Found', 'पृष्ठ नहीं मिला')}
+        </h1>
+        <p className="mt-2 text-sm leading-6 text-[#506353]">
+          {text(
+            language,
+            'This page could not be found. Let us take you back to KhetSathi.',
+            'यह पृष्ठ नहीं मिल सका। चलिए आपको खेतसाथी होम पेज पर ले चलते हैं।',
+          )}
+        </p>
+        <Link href="/" className="primary-btn mt-5 inline-flex items-center justify-center">
+          {text(language, 'Back to Home', 'होम पर वापस जाएँ')}
+        </Link>
+      </div>
     </div>
   );
 }

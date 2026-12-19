@@ -1,0 +1,48 @@
+export type Language = 'en' | 'hi';
+
+export function text(language: Language, en: string, hi: string): string {
+  return language === 'hi' ? hi : en;
+}
+
+const CLIENT_ID_STORAGE_KEY = 'khetsathi-client-id';
+
+export function getClientSessionId(): string {
+  try {
+    const existing = localStorage.getItem(CLIENT_ID_STORAGE_KEY);
+    if (existing && /^[a-zA-Z0-9_-]{8,80}$/.test(existing)) {
+      return existing;
+    }
+    const generated =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID().replace(/-/g, '')
+        : `ks_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+    localStorage.setItem(CLIENT_ID_STORAGE_KEY, generated);
+    return generated;
+  } catch {
+    return 'ks_guest_session';
+  }
+}
+
+export async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  headers.set('x-khetsathi-client-id', getClientSessionId());
+  if (init.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  const response = await fetch(url, {
+    ...init,
+    headers,
+    credentials: 'include',
+  });
+
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const message =
+      (data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
+        ? data.error
+        : null) || `Request failed (${response.status})`;
+    throw new Error(message);
+  }
+  return data as T;
+}

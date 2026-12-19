@@ -1,4 +1,5 @@
-import express, { type Express } from "express";
+import "./lib/env";
+import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import cors from "cors";
 import pinoHttp from "pino-http";
 import { clerkMiddleware } from "@clerk/express";
@@ -12,6 +13,9 @@ import {
 } from "./middlewares/clerkProxyMiddleware";
 
 const app: Express = express();
+
+app.disable("x-powered-by");
+app.set("trust proxy", 1);
 
 app.use(
   pinoHttp({
@@ -33,22 +37,122 @@ app.use(
   }),
 );
 
+// Baseline browser security headers (intentionally omits X-Frame-Options so preview iframes work)
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  res.setHeader("X-DNS-Prefetch-Control", "off");
+  next();
+});
+
 // The Clerk frontend proxy must run before body parsers so request bodies stay intact.
 app.use(CLERK_PROXY_PATH, clerkProxyMiddleware());
 
-app.use(cors({ credentials: true, origin: true }));
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+// Build strict CORS allowlist (never reflect arbitrary untrusted origins with credentials)
+function buildAllowedOrigins(): Set<string> {
+  const allowed = new Set<string>();
+  const rawList = [
+    process.env.APP_URL,
+    ...(process.env.ALLOWED_ORIGINS?.split(",") ?? []),
+  ];
+  for (const item of rawList) {
+    const trimmed = item?.trim();
+    if (!trimmed) continue;
+    try {
+      allowed.add(new URL(trimmed).origin);
+    } catch {
+      // Ignore malformed origin values
+    }
+  }
+  if (process.env.NODE_ENV !== "production") {
+    allowed.add("http://localhost:3000");
+    allowed.add("http://127.0.0.1:3000");
+  }
+  return allowed;
+}
 
-app.use(
-  clerkMiddleware((req) => ({
-    publishableKey: publishableKeyFromHost(
-      getClerkProxyHost(req) ?? "",
-      process.env.CLERK_PUBLISHABLE_KEY,
-    ),
-  })),
-);
+const staticAllowedOrigins = buildAllowedOrigins();
+
+app.use((req, res, next) => {
+  const requestHost = getClerkProxyHost(req);
+  const corsMiddleware = cors({
+    credentials: true,
+    methods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization", "x-khetsathi-client-id"],
+    origin(origin, callback) {
+      if (!origin) {
+        callback(null, true);
+        return;
+      }
+      if (staticAllowedOrigins.has(origin)) {
+        callback(null, true);
+        return;
+      }
+      try {
+        const originHost = new URL(origin).host;
+        if (requestHost && originHost.toLowerCase() === requestHost.toLowerCase()) {
+          callback(null, true);
+          return;
+        }
+      } catch {
+        // Fall through to reject malformed origins
+      }
+      callback(null, false);
+    },
+  });
+  corsMiddleware(req, res, next);
+});
+
+app.use(express.json({ limit: "8mb" }));
+app.use(express.urlencoded({ extended: true, limit: "8mb" }));
+
+if (process.env.CLERK_SECRET_KEY) {
+  app.use(
+    clerkMiddleware((req) => {
+      const explicitPk = process.env.CLERK_PUBLISHABLE_KEY?.trim();
+      const hasValidExplicitPk = Boolean(
+        explicitPk && (explicitPk.startsWith("pk_test_") || explicitPk.startsWith("pk_live_")),
+      );
+      const publishableKey = hasValidExplicitPk
+        ? explicitPk
+        : publishableKeyFromHost(getClerkProxyHost(req) ?? "", explicitPk);
+      const rawProxyUrl = process.env.VITE_CLERK_PROXY_URL?.trim();
+      const useProxy = Boolean(rawProxyUrl && !publishableKey?.startsWith("pk_test_"));
+
+      return {
+        secretKey: process.env.CLERK_SECRET_KEY,
+        publishableKey,
+        ...(useProxy ? { proxyUrl: rawProxyUrl } : {}),
+      };
+    }),
+  );
+}
 
 app.use("/api", router);
+app.use("/api", (_req, res) => {
+  res.status(404).json({ error: "API route not found." });
+});
+
+// Centralized API error handler so malformed JSON or unexpected errors never leak stack traces
+app.use((err: unknown, req: Request, res: Response, next: NextFunction): void => {
+  if (res.headersSent) {
+    next(err);
+    return;
+  }
+
+  const errObj = err as { type?: string; status?: number; statusCode?: number };
+  if (errObj?.type === "entity.parse.failed" || (err instanceof SyntaxError && errObj?.status === 400)) {
+    res.status(400).json({ error: "Invalid JSON request body." });
+    return;
+  }
+  if (errObj?.type === "entity.too.large" || errObj?.status === 413 || errObj?.statusCode === 413) {
+    res.status(413).json({ error: "Request payload is too large." });
+    return;
+  }
+
+  req.log?.error({ err: { name: (err as Error)?.name, message: (err as Error)?.message } }, "Unhandled server error");
+  res.status(500).json({ error: "An unexpected server error occurred. Please try again." });
+});
 
 export default app;

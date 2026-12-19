@@ -1,16 +1,28 @@
-import { drizzle } from "drizzle-orm/node-postgres";
+import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import pg from "pg";
 import * as schema from "./schema";
 
 const { Pool } = pg;
 
-if (!process.env.DATABASE_URL) {
-  throw new Error(
-    "DATABASE_URL must be set. Did you forget to provision a database?",
-  );
+let pool: pg.Pool | null = null;
+let db: NodePgDatabase<typeof schema> | null = null;
+let isDatabaseConnected = false;
+
+if (process.env.DATABASE_URL) {
+  try {
+    pool = new Pool({ connectionString: process.env.DATABASE_URL });
+    db = drizzle(pool, { schema });
+    isDatabaseConnected = true;
+  } catch (err) {
+    const code = (err as { code?: string })?.code ?? "init_error";
+    console.warn(`[KhetSathi] Database initialization failed (${code}) — using fallback store.`);
+    pool = null;
+    db = null;
+    isDatabaseConnected = false;
+  }
+} else {
+  console.warn("[KhetSathi] DATABASE_URL not set — using in-memory store for farm & contact data.");
 }
 
-export const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-export const db = drizzle(pool, { schema });
-
+export { pool, db, isDatabaseConnected };
 export * from "./schema";
