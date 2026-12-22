@@ -31,20 +31,34 @@ const mandiLimiter = createRateLimiter({
   keyPrefix: "mandi",
 });
 
-async function fetchWithRetry(url: URL, timeoutMs = 10_000): Promise<Response> {
+function sanitizeError(err: unknown): { name?: string; message: string } {
+  const name = err instanceof Error ? err.name : undefined;
+  const raw = err instanceof Error ? err.message : String(err ?? "Unknown error");
+  const redacted = raw
+    .replace(/(api-key=)[^&\s]+/gi, "$1[REDACTED]")
+    .replace(/(https?:\/\/[^\s?]+)\?[^\s]+/gi, "$1?[REDACTED]");
+  return { name, message: redacted.slice(0, 240) };
+}
+
+function safeFinite(value: unknown, fallback = 0): number {
+  const num = Number(value);
+  return Number.isFinite(num) ? num : fallback;
+}
+
+async function fetchWithRetry(url: URL, timeoutMs = 6_500): Promise<Response> {
   let lastErr: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
       if (response.status >= 502 && response.status <= 504 && attempt === 0) {
-        await new Promise((resolve) => setTimeout(resolve, 400));
+        await new Promise((resolve) => setTimeout(resolve, 250));
         continue;
       }
       return response;
     } catch (err) {
       lastErr = err;
       if (attempt === 0) {
-        await new Promise((resolve) => setTimeout(resolve, 400));
+        await new Promise((resolve) => setTimeout(resolve, 250));
         continue;
       }
       throw lastErr;
@@ -300,6 +314,7 @@ const cropById = new Map(cropGuides.map((crop) => [crop.id, crop]));
 
 router.get("/crop-guides", (_req, res): void => {
   ListCropGuidesResponse.parse(cropGuides);
+  res.setHeader("Cache-Control", "public, max-age=300");
   res.json(cropGuides);
 });
 
@@ -503,7 +518,7 @@ router.get("/weather", weatherLimiter, async (req, res): Promise<void> => {
       geocodingUrl.searchParams.set("language", "en");
       geocodingUrl.searchParams.set("format", "json");
       geocodingUrl.searchParams.set("countryCode", "IN");
-      const geocodingResponse = await fetchWithRetry(geocodingUrl, 10000);
+      const geocodingResponse = await fetchWithRetry(geocodingUrl, 6_500);
       if (!geocodingResponse.ok) throw new Error(`Geocoding returned ${geocodingResponse.status}`);
       const geocodingData = (await geocodingResponse.json()) as {
         results?: Array<{ name: string; admin1?: string; latitude: number; longitude: number }>;
@@ -531,7 +546,7 @@ router.get("/weather", weatherLimiter, async (req, res): Promise<void> => {
     );
     forecastUrl.searchParams.set("timezone", "auto");
     forecastUrl.searchParams.set("forecast_days", "7");
-    const weatherResponse = await fetchWithRetry(forecastUrl, 10000);
+    const weatherResponse = await fetchWithRetry(forecastUrl, 6_500);
     if (!weatherResponse.ok) throw new Error(`Forecast returned ${weatherResponse.status}`);
     const weather = (await weatherResponse.json()) as {
       current?: {
@@ -552,43 +567,49 @@ router.get("/weather", weatherLimiter, async (req, res): Promise<void> => {
     };
     if (!weather.current || !weather.daily) throw new Error("The forecast response was incomplete");
 
-    const currentRainChancePercent = weather.daily.precipitation_probability_max?.[0] ?? 0;
+    const temperatureCelsius = safeFinite(weather.current.temperature_2m);
+    const feelsLikeCelsius = safeFinite(weather.current.apparent_temperature, temperatureCelsius);
+    const humidityPercent = safeFinite(weather.current.relative_humidity_2m);
+    const windKph = safeFinite(weather.current.wind_speed_10m);
+    const currentWeatherCode = safeFinite(weather.current.weather_code, -1);
+    const currentRainChancePercent = safeFinite(weather.daily.precipitation_probability_max?.[0], 0);
     const tip = buildWeatherFarmingTip({
-      temp: weather.current.temperature_2m,
+      temp: temperatureCelsius,
       rainChance: currentRainChancePercent,
-      wind: weather.current.wind_speed_10m,
-      humidity: weather.current.relative_humidity_2m,
+      wind: windKph,
+      humidity: humidityPercent,
     });
 
     const report = {
       location: locationName,
-      conditionEnglish: weatherCondition(weather.current.weather_code).english,
-      conditionHindi: weatherCondition(weather.current.weather_code).hindi,
-      temperatureCelsius: weather.current.temperature_2m,
-      feelsLikeCelsius: weather.current.apparent_temperature,
-      humidityPercent: weather.current.relative_humidity_2m,
-      windKph: weather.current.wind_speed_10m,
+      conditionEnglish: weatherCondition(currentWeatherCode).english,
+      conditionHindi: weatherCondition(currentWeatherCode).hindi,
+      temperatureCelsius,
+      feelsLikeCelsius,
+      humidityPercent,
+      windKph,
       currentRainChancePercent,
       farmingTipEnglish: tip.english,
       farmingTipHindi: tip.hindi,
       observedAt: weather.current.time,
       forecast: weather.daily.time.map((date, index) => {
-        const condition = weatherCondition(weather.daily!.weather_code[index]);
+        const condition = weatherCondition(safeFinite(weather.daily!.weather_code?.[index], -1));
         return {
           date,
           conditionEnglish: condition.english,
           conditionHindi: condition.hindi,
-          minCelsius: weather.daily!.temperature_2m_min[index],
-          maxCelsius: weather.daily!.temperature_2m_max[index],
-          rainChancePercent: weather.daily!.precipitation_probability_max[index] ?? 0,
+          minCelsius: safeFinite(weather.daily!.temperature_2m_min?.[index]),
+          maxCelsius: safeFinite(weather.daily!.temperature_2m_max?.[index]),
+          rainChancePercent: safeFinite(weather.daily!.precipitation_probability_max?.[index], 0),
         };
       }),
       source: "Open-Meteo",
     };
     GetWeatherResponse.parse(report);
+    res.setHeader("Cache-Control", "public, max-age=180");
     res.json(report);
   } catch (error) {
-    req.log.warn({ err: error }, "Weather provider request failed");
+    req.log.warn({ err: sanitizeError(error) }, "Weather provider request failed");
     res.status(502).json({ error: "Live weather is temporarily unavailable. Please try again shortly." });
   }
 });
@@ -657,7 +678,7 @@ router.get("/mandi-prices", mandiLimiter, async (req, res): Promise<void> => {
     if (parsed.data.market?.trim()) {
       priceUrl.searchParams.set("filters[market]", parsed.data.market.trim());
     }
-    const priceResponse = await fetchWithRetry(priceUrl, 10000);
+    const priceResponse = await fetchWithRetry(priceUrl, 6_500);
     if (!priceResponse.ok) throw new Error(`Government data service returned ${priceResponse.status}`);
     const result = (await priceResponse.json()) as {
       records?: Array<Record<string, string | undefined>>;
@@ -706,7 +727,7 @@ router.get("/mandi-prices", mandiLimiter, async (req, res): Promise<void> => {
         : "इस खोज के लिए कोई आधिकारिक मंडी रिकॉर्ड नहीं मिला। दूसरी फसल, ज़िला या राज्य आज़माएँ।",
     });
   } catch (error) {
-    req.log.warn({ err: error }, "Government mandi prices request failed");
+    req.log.warn({ err: sanitizeError(error) }, "Government mandi prices request failed");
     res.status(502).json({ error: "Official mandi prices could not be reached. Please try again later." });
   }
 });

@@ -22,23 +22,44 @@ const farmLimiter = createRateLimiter({
   message: "Too many farm notebook requests. Please wait a moment and try again.",
 });
 
-router.use("/my-farm", farmLimiter);
+router.use("/my-farm", (_req, res, next) => {
+  res.setHeader("Cache-Control", "no-store");
+  next();
+}, farmLimiter);
 
-const IsoDateSchema = z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/);
-const OptionalIsoDateSchema = z.union([z.literal(""), IsoDateSchema]).optional().default("");
+function isRealIsoDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+const IsoDateSchema = z.string().trim().refine(isRealIsoDate, {
+  message: "Use a valid calendar date (YYYY-MM-DD).",
+});
+const OptionalIsoDateSchema = z.union([z.literal(""), IsoDateSchema]);
 
 const CreateCropSchema = z.object({
   cropName: z.string().trim().min(1).max(80),
   fieldName: z.string().trim().max(80).optional().default(""),
   areaLabel: z.string().trim().max(40).optional().default(""),
   sowingDate: IsoDateSchema,
-  expectedHarvestDate: OptionalIsoDateSchema,
-  irrigationReminderDate: OptionalIsoDateSchema,
-  fertilizerReminderDate: OptionalIsoDateSchema,
+  expectedHarvestDate: OptionalIsoDateSchema.optional().default(""),
+  irrigationReminderDate: OptionalIsoDateSchema.optional().default(""),
+  fertilizerReminderDate: OptionalIsoDateSchema.optional().default(""),
   notes: z.string().trim().max(500).optional().default(""),
 });
 
-const UpdateCropSchema = CreateCropSchema.partial();
+const UpdateCropSchema = z.object({
+  cropName: z.string().trim().min(1).max(80).optional(),
+  fieldName: z.string().trim().max(80).optional(),
+  areaLabel: z.string().trim().max(40).optional(),
+  sowingDate: IsoDateSchema.optional(),
+  expectedHarvestDate: OptionalIsoDateSchema.optional(),
+  irrigationReminderDate: OptionalIsoDateSchema.optional(),
+  fertilizerReminderDate: OptionalIsoDateSchema.optional(),
+  notes: z.string().trim().max(500).optional(),
+});
 
 const CreateActivitySchema = z.object({
   cropId: z.number().int().positive(),
@@ -76,7 +97,7 @@ router.get("/my-farm", async (req, res): Promise<void> => {
     const data = await listFarmData(ownerId);
     res.json(data);
   } catch (err) {
-    req.log.error({ err }, "Failed to fetch farm data");
+    req.log.error({ err: { name: (err as Error)?.name, message: (err as Error)?.message } }, "Failed to fetch farm data");
     res.status(500).json({ error: "Could not load your farm records." });
   }
 });
@@ -95,7 +116,7 @@ router.post("/my-farm/crops", async (req, res): Promise<void> => {
     const crop = await createFarmCrop(ownerId, parsed.data);
     res.status(201).json(crop);
   } catch (err) {
-    req.log.error({ err }, "Failed to create farm crop");
+    req.log.error({ err: { name: (err as Error)?.name, message: (err as Error)?.message } }, "Failed to create farm crop");
     res.status(500).json({ error: "Could not save crop record." });
   }
 });
@@ -111,7 +132,7 @@ router.patch("/my-farm/crops/:id", async (req, res): Promise<void> => {
   }
 
   const parsed = UpdateCropSchema.safeParse(req.body);
-  if (!parsed.success) {
+  if (!parsed.success || Object.keys(parsed.data).length === 0) {
     res.status(400).json({ error: "Invalid crop update data." });
     return;
   }
@@ -124,7 +145,7 @@ router.patch("/my-farm/crops/:id", async (req, res): Promise<void> => {
     }
     res.json(updated);
   } catch (err) {
-    req.log.error({ err }, "Failed to update farm crop");
+    req.log.error({ err: { name: (err as Error)?.name, message: (err as Error)?.message } }, "Failed to update farm crop");
     res.status(500).json({ error: "Could not update crop record." });
   }
 });
@@ -147,7 +168,7 @@ router.delete("/my-farm/crops/:id", async (req, res): Promise<void> => {
     }
     res.json({ ok: true });
   } catch (err) {
-    req.log.error({ err }, "Failed to delete farm crop");
+    req.log.error({ err: { name: (err as Error)?.name, message: (err as Error)?.message } }, "Failed to delete farm crop");
     res.status(500).json({ error: "Could not delete crop record." });
   }
 });
@@ -170,7 +191,7 @@ router.post("/my-farm/activities", async (req, res): Promise<void> => {
     }
     res.status(201).json(activity);
   } catch (err) {
-    req.log.error({ err }, "Failed to create farm activity");
+    req.log.error({ err: { name: (err as Error)?.name, message: (err as Error)?.message } }, "Failed to create farm activity");
     res.status(500).json({ error: "Could not save farming activity." });
   }
 });
@@ -186,7 +207,7 @@ router.patch("/my-farm/activities/:id", async (req, res): Promise<void> => {
   }
 
   const parsed = UpdateActivitySchema.safeParse(req.body);
-  if (!parsed.success) {
+  if (!parsed.success || Object.keys(parsed.data).length === 0) {
     res.status(400).json({ error: "Invalid activity update." });
     return;
   }
@@ -199,7 +220,7 @@ router.patch("/my-farm/activities/:id", async (req, res): Promise<void> => {
     }
     res.json(updated);
   } catch (err) {
-    req.log.error({ err }, "Failed to update farm activity");
+    req.log.error({ err: { name: (err as Error)?.name, message: (err as Error)?.message } }, "Failed to update farm activity");
     res.status(500).json({ error: "Could not update activity." });
   }
 });
@@ -222,7 +243,7 @@ router.delete("/my-farm/activities/:id", async (req, res): Promise<void> => {
     }
     res.json({ ok: true });
   } catch (err) {
-    req.log.error({ err }, "Failed to delete farm activity");
+    req.log.error({ err: { name: (err as Error)?.name, message: (err as Error)?.message } }, "Failed to delete farm activity");
     res.status(500).json({ error: "Could not delete activity." });
   }
 });

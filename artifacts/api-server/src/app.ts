@@ -104,8 +104,8 @@ app.use((req, res, next) => {
   corsMiddleware(req, res, next);
 });
 
-app.use(express.json({ limit: "8mb" }));
-app.use(express.urlencoded({ extended: true, limit: "8mb" }));
+app.use(express.json({ limit: "100kb" }));
+app.use(express.urlencoded({ extended: true, limit: "100kb" }));
 
 if (process.env.CLERK_SECRET_KEY) {
   app.use(

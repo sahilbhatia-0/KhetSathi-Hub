@@ -285,9 +285,9 @@ export function Shell({
         )}
       </header>
 
-      <main className="flex-1 pb-16 md:pb-0">{children}</main>
+      <main className="flex-1">{children}</main>
 
-      <footer className="border-t border-[#e4e0d0] bg-[#f2efe2] text-[#455646] mb-14 md:mb-0">
+      <footer className="border-t border-[#e4e0d0] bg-[#f2efe2] text-[#455646]">
         <div className="mx-auto max-w-[1120px] px-5 py-8 md:px-6">
           <div className="grid gap-8 md:grid-cols-[1.35fr_1fr_1fr]">
             <div>
@@ -367,6 +367,7 @@ export function Shell({
       </footer>
 
       <AuthShow when="signed-in" hasClerk={hasClerk}>
+        <div className="h-14 md:hidden" aria-hidden="true" />
         <nav
           className="bottom-nav fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-[#e2ddc8] bg-white/95 px-1 pb-[env(safe-area-inset-bottom)] pt-1 backdrop-blur-md md:hidden"
           aria-label="Mobile quick navigation"

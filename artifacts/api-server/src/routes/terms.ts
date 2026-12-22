@@ -31,6 +31,7 @@ function getAuthenticatedUserId(req: Parameters<typeof getAuth>[0]): string | nu
 }
 
 router.get("/terms-acceptance", termsLimiter, async (req, res): Promise<void> => {
+  res.setHeader("Cache-Control", "no-store");
   const userId = getAuthenticatedUserId(req);
   if (!userId) {
     res.status(401).json({ error: "Please sign in to view your acceptance record." });
@@ -50,12 +51,13 @@ router.get("/terms-acceptance", termsLimiter, async (req, res): Promise<void> =>
         : null,
     });
   } catch (err) {
-    req.log.error({ err }, "Failed to read terms acceptance");
+    req.log.error({ err: { name: (err as Error)?.name, message: (err as Error)?.message } }, "Failed to read terms acceptance");
     res.status(500).json({ error: "Could not load terms acceptance status." });
   }
 });
 
 router.post("/terms-acceptance", termsLimiter, async (req, res): Promise<void> => {
+  res.setHeader("Cache-Control", "no-store");
   const userId = getAuthenticatedUserId(req);
   if (!userId) {
     res.status(401).json({ error: "Please sign in to record Terms & Conditions acceptance." });
@@ -85,7 +87,7 @@ router.post("/terms-acceptance", termsLimiter, async (req, res): Promise<void> =
       acceptedAt: saved.acceptedAt,
     });
   } catch (err) {
-    req.log.error({ err }, "Failed to save terms acceptance");
+    req.log.error({ err: { name: (err as Error)?.name, message: (err as Error)?.message } }, "Failed to save terms acceptance");
     res.status(500).json({ error: "Could not save Terms & Conditions acceptance." });
   }
 });

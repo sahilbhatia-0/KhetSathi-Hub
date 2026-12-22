@@ -22,6 +22,25 @@ interface ExtendedWeatherReport extends WeatherReport {
   farmingTipHindi?: string;
 }
 
+function formatObservedAt(value: string, language: Language): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value || '—';
+  return date.toLocaleString(language === 'hi' ? 'hi-IN' : 'en-IN', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
+}
+
+function formatForecastDate(value: string, language: Language): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value || '—';
+  return date.toLocaleDateString(language === 'hi' ? 'hi-IN' : 'en-IN', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  });
+}
+
 export function WeatherPage({ language }: { language: Language }) {
   const [city, setCity] = useState('Shimla');
   const [search, setSearch] = useState('Shimla');
@@ -143,10 +162,7 @@ function WeatherView({ report, language }: { report: ExtendedWeatherReport; lang
             <p className="mt-1.5 text-xs sm:text-sm text-[#dcead0]">
               {text(language, 'Feels like', 'अनुभव')} {Math.round(report.feelsLikeCelsius)}°C ·{' '}
               {text(language, 'Updated', 'अपडेट')}:{' '}
-              {new Date(report.observedAt).toLocaleString(language === 'hi' ? 'hi-IN' : 'en-IN', {
-                dateStyle: 'medium',
-                timeStyle: 'short',
-              })}
+              {formatObservedAt(report.observedAt, language)}
             </p>
           </div>
           <div className="flex items-center gap-3.5 tabular-nums">
@@ -221,11 +237,7 @@ function WeatherView({ report, language }: { report: ExtendedWeatherReport; lang
               >
                 <div>
                   <p className="text-xs font-bold text-[#2f5638]">
-                    {new Date(day.date).toLocaleDateString(language === 'hi' ? 'hi-IN' : 'en-IN', {
-                      weekday: 'short',
-                      day: 'numeric',
-                      month: 'short',
-                    })}
+                    {formatForecastDate(day.date, language)}
                   </p>
                   <Icon size={24} className="my-3 text-[#9a7b2c]" />
                   <p className="text-xs leading-5 text-[#5a695a] min-h-9">
