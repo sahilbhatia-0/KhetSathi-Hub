@@ -71,13 +71,25 @@ export async function apiFetch<T>(url: string, init: RequestInit = {}): Promise<
     credentials: 'include',
   });
 
-  const data = await response.json().catch(() => null);
+  const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
+  const hasBody = response.status !== 204 && response.status !== 304 && response.headers.get('content-length') !== '0';
+  const isJson = contentType.includes('application/json') || contentType.includes('+json');
+
+  const data = hasBody && isJson ? await response.json().catch(() => null) : null;
   if (!response.ok) {
     const message =
       (data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
         ? data.error
         : null) || `Request failed (${response.status})`;
     throw new Error(message);
+  }
+  if (hasBody && !isJson) {
+    throw new Error(
+      'Backend API returned an unexpected response instead of JSON. Please verify /api routing in your deployment.',
+    );
+  }
+  if (hasBody && data === null) {
+    throw new Error('Backend API returned an empty or unreadable JSON response.');
   }
   return data as T;
 }

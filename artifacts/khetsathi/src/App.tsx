@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ClerkProvider, useAuth, useClerk, useUser } from '@clerk/react';
 import { publishableKeyFromHost } from '@clerk/react/internal';
 import { shadcn } from '@clerk/themes';
@@ -411,7 +411,7 @@ function ClerkAccountPage({ language }: { language: Language }) {
 function ClerkApiTokenBridge() {
   const { getToken, isSignedIn } = useAuth();
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const getter = isSignedIn ? () => getToken() : null;
     setAuthTokenGetter(getter);
     setApiAuthTokenGetter(getter);

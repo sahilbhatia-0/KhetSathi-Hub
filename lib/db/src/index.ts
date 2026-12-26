@@ -10,7 +10,12 @@ let isDatabaseConnected = false;
 
 if (process.env.DATABASE_URL) {
   try {
-    pool = new Pool({ connectionString: process.env.DATABASE_URL });
+    pool = new Pool({
+      connectionString: process.env.DATABASE_URL,
+      max: 5,
+      connectionTimeoutMillis: 10_000,
+      idleTimeoutMillis: 20_000,
+    });
     db = drizzle(pool, { schema });
     isDatabaseConnected = true;
   } catch (err) {

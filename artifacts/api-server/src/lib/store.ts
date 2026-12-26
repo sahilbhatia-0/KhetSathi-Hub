@@ -27,12 +27,18 @@ const memoryTermsAcceptances = new Map<string, TermsAcceptance[]>();
 let memorySeq = 1;
 let dbFallbackWarned = false;
 
-function warnDbFallback(err: unknown): void {
+const isProdRuntime = process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL);
+
+function handleDbError(operation: string, err: unknown): void {
+  const errObj = err as { code?: string; name?: string; message?: string };
+  const detail = errObj?.code ? `${errObj.code}` : errObj?.name ?? "db_error";
+  console.error(`[KhetSathi DB] ${operation} failed (${detail}).`);
+  if (isProdRuntime) {
+    throw err;
+  }
   if (!dbFallbackWarned) {
     dbFallbackWarned = true;
-    const errObj = err as { code?: string; message?: string };
-    const detail = errObj?.code ? `${errObj.code}` : "connection or schema unavailable";
-    console.warn(`[KhetSathi] Falling back to in-memory store (${detail}).`);
+    console.warn(`[KhetSathi] Falling back to in-memory store in non-production mode (${detail}).`);
   }
 }
 
@@ -79,7 +85,7 @@ export async function listFarmData(ownerId: string): Promise<{
         .orderBy(asc(farmActivitiesTable.scheduledDate), asc(farmActivitiesTable.id));
       return { crops, activities };
     } catch (err) {
-      warnDbFallback(err);
+      handleDbError("query", err);
     }
   }
   return {
@@ -109,7 +115,7 @@ export async function createFarmCrop(
         .returning();
       return created;
     } catch (err) {
-      warnDbFallback(err);
+      handleDbError("query", err);
     }
   }
 
@@ -147,7 +153,7 @@ export async function updateFarmCrop(
         .returning();
       return updated ?? null;
     } catch (err) {
-      warnDbFallback(err);
+      handleDbError("query", err);
     }
   }
 
@@ -172,7 +178,7 @@ export async function deleteFarmCrop(ownerId: string, id: number): Promise<boole
         .returning({ id: farmCropsTable.id });
       return deleted.length > 0;
     } catch (err) {
-      warnDbFallback(err);
+      handleDbError("query", err);
     }
   }
 
@@ -214,7 +220,7 @@ export async function createFarmActivity(
         .returning();
       return created;
     } catch (err) {
-      warnDbFallback(err);
+      handleDbError("query", err);
     }
   }
 
@@ -254,7 +260,7 @@ export async function updateFarmActivity(
         .returning();
       return updated ?? null;
     } catch (err) {
-      warnDbFallback(err);
+      handleDbError("query", err);
     }
   }
 
@@ -276,7 +282,7 @@ export async function deleteFarmActivity(ownerId: string, id: number): Promise<b
         .returning({ id: farmActivitiesTable.id });
       return deleted.length > 0;
     } catch (err) {
-      warnDbFallback(err);
+      handleDbError("query", err);
     }
   }
 
@@ -301,7 +307,7 @@ export async function saveContactMessage(input: {
         .returning({ id: contactMessagesTable.id });
       return created;
     } catch (err) {
-      warnDbFallback(err);
+      handleDbError("query", err);
     }
   }
   const id = memorySeq++;
@@ -332,7 +338,7 @@ export async function recordTermsAcceptance(input: {
         .returning();
       return created;
     } catch (err) {
-      warnDbFallback(err);
+      handleDbError("query", err);
     }
   }
 
@@ -360,7 +366,7 @@ export async function getLatestTermsAcceptance(userId: string): Promise<TermsAcc
         .limit(1);
       return row ?? null;
     } catch (err) {
-      warnDbFallback(err);
+      handleDbError("query", err);
     }
   }
 

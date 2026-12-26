@@ -50,6 +50,7 @@ export function MyFarmPage({ language }: { language: Language }) {
   const [fertilizerReminderDate, setFertilizerReminderDate] = useState('');
   const [notes, setNotes] = useState('');
   const [savingCrop, setSavingCrop] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   // Quick activity form
   const [activityCropId, setActivityCropId] = useState<number | ''>('');
@@ -65,13 +66,18 @@ export function MyFarmPage({ language }: { language: Language }) {
     setError(null);
     try {
       const data = await apiFetch<{ crops: FarmCrop[]; activities: FarmActivity[] }>('/api/my-farm');
-      setCrops(data.crops);
-      setActivities(data.activities);
+      const nextCrops = Array.isArray(data?.crops) ? data.crops : null;
+      const nextActivities = Array.isArray(data?.activities) ? data.activities : null;
+      if (!nextCrops || !nextActivities) {
+        throw new Error('Could not load your farm records: unexpected server response.');
+      }
+      setCrops(nextCrops);
+      setActivities(nextActivities);
       setActivityCropId((prev) => {
-        if (prev !== '' && data.crops.some((c) => c.id === prev)) {
+        if (prev !== '' && nextCrops.some((c) => c.id === prev)) {
           return prev;
         }
-        return data.crops.length > 0 ? data.crops[0].id : '';
+        return nextCrops.length > 0 ? nextCrops[0].id : '';
       });
     } catch (err) {
       setError(
@@ -91,6 +97,7 @@ export function MyFarmPage({ language }: { language: Language }) {
   const handleAddCrop = async (event: FormEvent) => {
     event.preventDefault();
     if (!cropName.trim() || !sowingDate || savingCrop) return;
+    setFormError(null);
     setSavingCrop(true);
     try {
       const created = await apiFetch<FarmCrop>('/api/my-farm/crops', {
@@ -115,9 +122,10 @@ export function MyFarmPage({ language }: { language: Language }) {
       setIrrigationReminderDate('');
       setFertilizerReminderDate('');
       setNotes('');
+      setError(null);
       setShowAddForm(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save crop.');
+      setFormError(err instanceof Error ? err.message : 'Could not save crop.');
     } finally {
       setSavingCrop(false);
     }
@@ -321,10 +329,19 @@ export function MyFarmPage({ language }: { language: Language }) {
             />
           </div>
 
+          {formError && (
+            <p role="alert" className="rounded-xl border border-[#e3bdb2] bg-[#fbf0ec] px-3.5 py-2.5 text-sm text-[#8a3a28]">
+              {formError}
+            </p>
+          )}
+
           <div className="flex justify-end gap-3">
             <button
               type="button"
-              onClick={() => setShowAddForm(false)}
+              onClick={() => {
+                setFormError(null);
+                setShowAddForm(false);
+              }}
               className="secondary-btn"
             >
               {text(language, 'Cancel', 'रद्द करें')}

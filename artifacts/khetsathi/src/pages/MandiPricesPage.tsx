@@ -53,6 +53,9 @@ export function MandiPricesPage({ language }: { language: Language }) {
       if (nextState.trim()) qs.set('state', nextState.trim());
       if (nextDistrict.trim()) qs.set('district', nextDistrict.trim());
       const data = await apiFetch<MandiResponse>(`/api/mandi-prices?${qs.toString()}`);
+      if (!data || !Array.isArray(data.records)) {
+        throw new Error('Could not read mandi price records from the server.');
+      }
       setResult(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to fetch mandi prices.');

@@ -41,7 +41,7 @@ app.use(
 app.use((_req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
-  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(self)");
   res.setHeader("X-DNS-Prefetch-Control", "off");
   next();
 });
@@ -115,9 +115,14 @@ if (process.env.CLERK_SECRET_KEY) {
       const hasValidExplicitPk = Boolean(
         explicitPk && (explicitPk.startsWith("pk_test_") || explicitPk.startsWith("pk_live_")),
       );
-      const publishableKey = hasValidExplicitPk
-        ? explicitPk
-        : publishableKeyFromHost(getClerkProxyHost(req) ?? "", explicitPk);
+      let publishableKey: string | undefined = hasValidExplicitPk ? explicitPk : undefined;
+      if (!publishableKey) {
+        try {
+          publishableKey = publishableKeyFromHost(getClerkProxyHost(req) ?? "", explicitPk);
+        } catch {
+          publishableKey = explicitPk;
+        }
+      }
       const rawProxyUrl = process.env.VITE_CLERK_PROXY_URL?.trim();
       const useProxy = Boolean(rawProxyUrl && !publishableKey?.startsWith("pk_test_"));
 

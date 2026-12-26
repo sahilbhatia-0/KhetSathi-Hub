@@ -41,22 +41,84 @@ function formatForecastDate(value: string, language: Language): string {
   });
 }
 
+function isValidWeatherReport(value: unknown): value is ExtendedWeatherReport {
+  if (!value || typeof value !== 'object') return false;
+  const candidate = value as Partial<ExtendedWeatherReport>;
+  return (
+    typeof candidate.location === 'string' &&
+    Number.isFinite(candidate.temperatureCelsius) &&
+    Array.isArray(candidate.forecast)
+  );
+}
+
 export function WeatherPage({ language }: { language: Language }) {
   const [city, setCity] = useState('Shimla');
   const [search, setSearch] = useState('Shimla');
+  const [locating, setLocating] = useState(false);
+  const [locationError, setLocationError] = useState<string | null>(null);
   const params = { location: search || 'Shimla' };
   const query = useGetWeather(params, {
     query: { enabled: !!search, queryKey: getGetWeatherQueryKey(params) },
+    request: { responseType: 'json' },
   });
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    setLocationError(null);
     if (city.trim().length >= 2) {
       setSearch(city.trim());
     }
   };
 
-  const report = query.data as ExtendedWeatherReport | undefined;
+  const handleUseMyLocation = () => {
+    setLocationError(null);
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setLocationError(
+        text(
+          language,
+          'Location detection is not available on this device. Showing Shimla instead.',
+          'इस डिवाइस पर लोकेशन पता उपलब्ध नहीं है। शिमला का मौसम दिखाया जा रहा है।',
+        ),
+      );
+      return;
+    }
+
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const lat = position.coords.latitude.toFixed(4);
+        const lon = position.coords.longitude.toFixed(4);
+        const coords = `${lat},${lon}`;
+        setCity(coords);
+        setSearch(coords);
+        setLocating(false);
+      },
+      (geoErr) => {
+        setLocating(false);
+        if (geoErr.code === geoErr.PERMISSION_DENIED) {
+          setLocationError(
+            text(
+              language,
+              'Location permission was denied. Please allow location access or search your city manually.',
+              'लोकेशन की अनुमति नहीं मिली। कृपया अनुमति दें या अपना शहर खोजें।',
+            ),
+          );
+        } else {
+          setLocationError(
+            text(
+              language,
+              'Could not detect your current location right now. Please search your city manually.',
+              'अभी आपकी लोकेशन पता नहीं चल सकी। कृपया अपना शहर खोजें।',
+            ),
+          );
+        }
+      },
+      { timeout: 10_000, maximumAge: 300_000 },
+    );
+  };
+
+  const hasInvalidPayload = query.isSuccess && !isValidWeatherReport(query.data);
+  const report = isValidWeatherReport(query.data) ? query.data : undefined;
 
   return (
     <div className="page-wrap">
@@ -86,6 +148,18 @@ export function WeatherPage({ language }: { language: Language }) {
             data-testid="input-weather-city"
           />
           <button
+            type="button"
+            onClick={handleUseMyLocation}
+            disabled={locating}
+            className="secondary-btn inline-flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-60"
+            data-testid="button-weather-locate"
+          >
+            <MapPin size={16} />
+            {locating
+              ? text(language, 'Locating…', 'खोज रहे हैं…')
+              : text(language, 'Use My Location', 'मेरी लोकेशन')}
+          </button>
+          <button
             type="submit"
             className="primary-btn inline-flex items-center justify-center gap-2 sm:min-w-[170px] whitespace-nowrap"
             data-testid="button-weather-search"
@@ -94,6 +168,12 @@ export function WeatherPage({ language }: { language: Language }) {
             {text(language, 'Get Forecast', 'मौसम देखें')}
           </button>
         </form>
+
+        {locationError && (
+          <p className="rounded-xl border border-[#e6d8b1] bg-[#fcf4de] px-3 py-2 text-xs text-[#6a5219]">
+            {locationError}
+          </p>
+        )}
 
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-semibold text-[#6b786a]">
@@ -104,6 +184,7 @@ export function WeatherPage({ language }: { language: Language }) {
               key={quickCity}
               type="button"
               onClick={() => {
+                setLocationError(null);
                 setCity(quickCity);
                 setSearch(quickCity);
               }}
@@ -125,14 +206,18 @@ export function WeatherPage({ language }: { language: Language }) {
           message={text(language, 'Checking the latest 7-day forecast…', 'ताज़ा 7 दिन का मौसम देखा जा रहा है…')}
           language={language}
         />
-      ) : query.isError ? (
+      ) : query.isError || hasInvalidPayload ? (
         <StatePanel
           kind="error"
-          message={text(
-            language,
-            'We could not find a forecast for that city. Check the spelling and try again.',
-            'इस शहर का मौसम नहीं मिल पाया। नाम जाँचकर फिर कोशिश करें।',
-          )}
+          message={
+            query.error instanceof Error && query.error.message
+              ? query.error.message
+              : text(
+                  language,
+                  'We could not load a forecast for that city. Check the spelling and try again.',
+                  'इस शहर का मौसम नहीं मिल पाया। नाम जाँचकर फिर कोशिश करें।',
+                )
+          }
           retry={() => query.refetch()}
           language={language}
         />

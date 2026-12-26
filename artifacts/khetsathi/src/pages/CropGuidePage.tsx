@@ -24,10 +24,14 @@ const categories = [
 ] as const;
 
 export function CropGuidePage({ language }: { language: Language }) {
-  const query = useListCropGuides({ query: { queryKey: getListCropGuidesQueryKey() } });
+  const query = useListCropGuides({
+    query: { queryKey: getListCropGuidesQueryKey() },
+    request: { responseType: 'json' },
+  });
   const [category, setCategory] = useState<string>('all');
   const [search, setSearch] = useState('');
 
+  const hasInvalidPayload = query.isSuccess && !Array.isArray(query.data);
   const crops = (Array.isArray(query.data) ? query.data : []) as ExtendedCropGuide[];
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -99,10 +103,18 @@ export function CropGuidePage({ language }: { language: Language }) {
 
       {query.isLoading ? (
         <StatePanel kind="loading" message={text(language, 'Loading crop guides…', 'फसल गाइड आ रहे हैं…')} language={language} />
-      ) : query.isError ? (
+      ) : query.isError || hasInvalidPayload ? (
         <StatePanel
           kind="error"
-          message={text(language, 'We could not load crop guides. Please try again.', 'फसल गाइड लोड नहीं हो पाए। फिर कोशिश करें।')}
+          message={
+            query.error instanceof Error && query.error.message
+              ? query.error.message
+              : text(
+                  language,
+                  'We could not load crop guides. Please try again.',
+                  'फसल गाइड लोड नहीं हो पाए। फिर कोशिश करें।',
+                )
+          }
           retry={() => query.refetch()}
           language={language}
         />
