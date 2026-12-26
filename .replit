@@ -12,7 +12,7 @@ env = { "CI" = "true" }
 runButton = "Project"
 
 [agent]
-stack = "PNPM_WORKSPACE"
+stack = "NPM_WORKSPACE"
 expertMode = true
 
 [postMerge]
