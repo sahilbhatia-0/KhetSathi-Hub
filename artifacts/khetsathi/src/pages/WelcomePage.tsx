@@ -78,6 +78,35 @@ function getClerkErrorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
+function getClerkErrorCode(error: unknown): string | undefined {
+  if (!error || typeof error !== 'object') return undefined;
+  const record = error as { code?: unknown };
+  return typeof record.code === 'string' && record.code.trim() ? record.code : undefined;
+}
+
+function logClerkDiagnostic(
+  step: string,
+  details: {
+    status?: string | null;
+    missingFields?: string[];
+    unverifiedFields?: string[];
+    hasCreatedSessionId?: boolean;
+    error?: unknown;
+  },
+): void {
+  const errorCode = getClerkErrorCode(details.error);
+  const errorMessage = details.error ? getClerkErrorMessage(details.error, 'Unknown Clerk error') : undefined;
+  console.error('[KhetSathi Auth Diagnostic]', {
+    step,
+    ...(details.status !== undefined ? { status: details.status } : {}),
+    ...(details.missingFields ? { missingFields: details.missingFields } : {}),
+    ...(details.unverifiedFields ? { unverifiedFields: details.unverifiedFields } : {}),
+    ...(details.hasCreatedSessionId !== undefined ? { hasCreatedSessionId: details.hasCreatedSessionId } : {}),
+    ...(errorCode ? { errorCode } : {}),
+    ...(errorMessage ? { errorMessage } : {}),
+  });
+}
+
 async function persistTermsAcceptance(): Promise<void> {
   const payload = JSON.stringify({
     accepted: true,
@@ -849,8 +878,32 @@ function SignUpForm({
     acceptedTerms;
 
   const finalizeAndPersist = async () => {
-    const { error: finalizeError } = await signUp.finalize();
+    let navigated = false;
+    const { error: finalizeError } = await signUp.finalize({
+      navigate: ({ decorateUrl }) => {
+        navigated = true;
+        void persistTermsAcceptance();
+        const rawTarget = basePath ? `${basePath}/` : '/';
+        const decorated = decorateUrl(rawTarget);
+        if (/^https?:\/\//i.test(decorated)) {
+          window.location.href = decorated;
+          return;
+        }
+        const internalPath =
+          basePath && decorated.startsWith(basePath)
+            ? decorated.slice(basePath.length) || '/'
+            : decorated || '/';
+        setLocation(internalPath);
+      },
+    });
     if (finalizeError) {
+      logClerkDiagnostic('signup.finalize', {
+        status: signUp.status,
+        missingFields: signUp.missingFields ?? [],
+        unverifiedFields: signUp.unverifiedFields ?? [],
+        hasCreatedSessionId: Boolean(signUp.createdSessionId),
+        error: finalizeError,
+      });
       setError(
         getClerkErrorMessage(
           finalizeError,
@@ -859,8 +912,10 @@ function SignUpForm({
       );
       return;
     }
-    await persistTermsAcceptance();
-    setLocation('/');
+    if (!navigated) {
+      void persistTermsAcceptance();
+      setLocation('/');
+    }
   };
 
   const resetSignUp = async () => {
@@ -879,6 +934,12 @@ function SignUpForm({
   const sendEmailVerification = async (isResend = false): Promise<boolean> => {
     const { error: sendError } = await signUp.verifications.sendEmailCode();
     if (sendError) {
+      logClerkDiagnostic(isResend ? 'signup.resendEmailCode' : 'signup.sendEmailCode', {
+        status: signUp.status,
+        missingFields: signUp.missingFields ?? [],
+        unverifiedFields: signUp.unverifiedFields ?? [],
+        error: sendError,
+      });
       setError(
         getClerkErrorMessage(
           sendError,
@@ -904,6 +965,12 @@ function SignUpForm({
   const sendPhoneVerification = async (isResend = false): Promise<boolean> => {
     const { error: sendError } = await signUp.verifications.sendPhoneCode();
     if (sendError) {
+      logClerkDiagnostic(isResend ? 'signup.resendPhoneCode' : 'signup.sendPhoneCode', {
+        status: signUp.status,
+        missingFields: signUp.missingFields ?? [],
+        unverifiedFields: signUp.unverifiedFields ?? [],
+        error: sendError,
+      });
       setError(
         getClerkErrorMessage(
           sendError,
@@ -936,6 +1003,16 @@ function SignUpForm({
       return;
     }
 
+    const unverified = signUp.unverifiedFields ?? [];
+    const missing = signUp.missingFields ?? [];
+
+    logClerkDiagnostic(`signup.incomplete_after_${currentStep}`, {
+      status: signUp.status,
+      missingFields: missing,
+      unverifiedFields: unverified,
+      hasCreatedSessionId: Boolean(signUp.createdSessionId),
+    });
+
     if (signUp.status === 'abandoned') {
       await resetSignUp();
       setError(
@@ -947,9 +1024,6 @@ function SignUpForm({
       );
       return;
     }
-
-    const unverified = signUp.unverifiedFields ?? [];
-    const missing = signUp.missingFields ?? [];
 
     if (unverified.includes('email_address')) {
       if (currentStep === 'verify-email') {
@@ -1058,6 +1132,12 @@ function SignUpForm({
       });
 
       if (signUpError) {
+        logClerkDiagnostic('signup.password', {
+          status: signUp.status,
+          missingFields: signUp.missingFields ?? [],
+          unverifiedFields: signUp.unverifiedFields ?? [],
+          error: signUpError,
+        });
         setError(
           getClerkErrorMessage(
             signUpError,
@@ -1069,6 +1149,7 @@ function SignUpForm({
 
       await advanceSignUpFlow('details');
     } catch (err) {
+      logClerkDiagnostic('signup.password.exception', { error: err });
       setError(
         getClerkErrorMessage(
           err,
@@ -1097,6 +1178,12 @@ function SignUpForm({
       });
 
       if (verifyError) {
+        logClerkDiagnostic('signup.verifyEmailCode', {
+          status: signUp.status,
+          missingFields: signUp.missingFields ?? [],
+          unverifiedFields: signUp.unverifiedFields ?? [],
+          error: verifyError,
+        });
         setError(
           getClerkErrorMessage(
             verifyError,
@@ -1108,6 +1195,7 @@ function SignUpForm({
 
       await advanceSignUpFlow('verify-email');
     } catch (err) {
+      logClerkDiagnostic('signup.verifyEmailCode.exception', { error: err });
       setError(
         getClerkErrorMessage(
           err,
@@ -1143,6 +1231,12 @@ function SignUpForm({
       });
 
       if (updateError) {
+        logClerkDiagnostic('signup.updatePhone', {
+          status: signUp.status,
+          missingFields: signUp.missingFields ?? [],
+          unverifiedFields: signUp.unverifiedFields ?? [],
+          error: updateError,
+        });
         setError(
           getClerkErrorMessage(
             updateError,
@@ -1155,6 +1249,7 @@ function SignUpForm({
       setPhoneNumber(normalized);
       await advanceSignUpFlow('phone');
     } catch (err) {
+      logClerkDiagnostic('signup.updatePhone.exception', { error: err });
       setError(
         getClerkErrorMessage(
           err,
@@ -1183,6 +1278,12 @@ function SignUpForm({
       });
 
       if (verifyError) {
+        logClerkDiagnostic('signup.verifyPhoneCode', {
+          status: signUp.status,
+          missingFields: signUp.missingFields ?? [],
+          unverifiedFields: signUp.unverifiedFields ?? [],
+          error: verifyError,
+        });
         setError(
           getClerkErrorMessage(
             verifyError,
@@ -1194,6 +1295,7 @@ function SignUpForm({
 
       await advanceSignUpFlow('verify-phone');
     } catch (err) {
+      logClerkDiagnostic('signup.verifyPhoneCode.exception', { error: err });
       setError(
         getClerkErrorMessage(
           err,
