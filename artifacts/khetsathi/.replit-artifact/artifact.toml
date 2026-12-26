@@ -12,10 +12,10 @@ paths = [ "/" ]
 localPort = 20005
 
 [services.development]
-run = "pnpm --filter @workspace/khetsathi run dev"
+run = "npm run dev --workspace=@workspace/khetsathi"
 
 [services.production]
-build = [ "pnpm", "--filter", "@workspace/khetsathi", "run", "build" ]
+build = [ "npm", "run", "build", "--workspace=@workspace/khetsathi" ]
 serve = "static"
 publicDir = "artifacts/khetsathi/dist/public"
 

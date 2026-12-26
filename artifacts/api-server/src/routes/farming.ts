@@ -5,11 +5,11 @@ import {
   GetWeatherQueryParams,
   GetWeatherResponse,
   ListCropGuidesResponse,
-  SearchMandiPricesQueryParams,
   SearchMandiPricesResponse,
 } from "@workspace/api-zod";
 import { z } from "zod";
 import { createRateLimiter } from "../middlewares/rateLimit";
+import { getFilteredMandiReferenceData } from "../data/mandiReferenceData";
 
 const router: IRouter = Router();
 
@@ -628,9 +628,16 @@ const hindiCropNames: Record<string, string> = {
   "मटर": "Peas",
   "अदरक": "Ginger",
   "प्याज़": "Onion",
+  "फूलगोभी": "Cauliflower",
+  "शिमला मिर्च": "Capsicum",
+  "पत्तागोभी": "Cabbage",
+  "गाजर": "Carrot",
+  "गन्ना": "Sugarcane",
 };
 
-const ExtendedMandiQueryParams = SearchMandiPricesQueryParams.extend({
+const ExtendedMandiQueryParams = z.object({
+  crop: z.coerce.string().max(100).optional().default(""),
+  market: z.coerce.string().max(100).optional(),
   state: z.coerce.string().max(100).optional(),
   district: z.coerce.string().max(100).optional(),
 });
@@ -638,26 +645,38 @@ const ExtendedMandiQueryParams = SearchMandiPricesQueryParams.extend({
 router.get("/mandi-prices", mandiLimiter, async (req, res): Promise<void> => {
   const parsed = ExtendedMandiQueryParams.safeParse(req.query);
   if (!parsed.success) {
-    res.status(400).json({ error: "Enter a crop name to search mandi prices." });
+    res.status(400).json({ error: "Enter a valid crop name to search mandi prices." });
     return;
   }
 
+  const queryCrop = parsed.data.crop.trim();
+  const queryState = parsed.data.state?.trim() ?? "";
+  const referenceData = getFilteredMandiReferenceData({
+    crop: queryCrop,
+    state: queryState,
+  });
+
   const source = "Government of India data.gov.in — AGMARKNET";
-  const unavailableMessage =
-    "Live mandi prices are unavailable right now. No unverified prices are shown. Please check with your local mandi.";
-  const unavailableMessageHindi =
-    "अभी लाइव सरकारी मंडी भाव उपलब्ध नहीं हैं। बिना पुष्टि के कोई अनुमानित भाव नहीं दिखाया जाता। कृपया अपनी नज़दीकी मंडी से भाव जाँचें।";
+  const referenceMessage =
+    "Live AGMARKNET mandi feed is not configured on this server. Showing researched Reference Prices instead (not live/real-time rates).";
+  const referenceMessageHindi =
+    "इस सर्वर पर लाइव AGMARKNET मंडी फ़ीड अभी कॉन्फ़िगर नहीं है। इसके बजाय शोध किए गए संदर्भ भाव दिखाए जा रहे हैं (ये लाइव/रीयल-टाइम भाव नहीं हैं)।";
 
   const apiKey = process.env.DATA_GOV_IN_API_KEY;
-  if (!apiKey) {
+  if (!apiKey || queryCrop.length < 2) {
     res.json({
       ...SearchMandiPricesResponse.parse({
         status: "unavailable",
-        message: unavailableMessage,
-        source,
+        message: apiKey
+          ? "Showing researched Reference Prices. Search a crop to query live AGMARKNET rates."
+          : referenceMessage,
+        source: apiKey ? source : "farmer.in (Reference Prices)",
         records: [],
       }),
-      messageHindi: unavailableMessageHindi,
+      messageHindi: apiKey
+        ? "शोध किए गए संदर्भ भाव दिखाए जा रहे हैं। लाइव AGMARKNET भाव देखने के लिए किसी फसल की खोज करें।"
+        : referenceMessageHindi,
+      referenceData,
     });
     return;
   }
@@ -667,10 +686,9 @@ router.get("/mandi-prices", mandiLimiter, async (req, res): Promise<void> => {
     priceUrl.searchParams.set("api-key", apiKey);
     priceUrl.searchParams.set("format", "json");
     priceUrl.searchParams.set("limit", "60");
-    const queryCrop = parsed.data.crop.trim();
     priceUrl.searchParams.set("filters[commodity]", hindiCropNames[queryCrop] ?? queryCrop);
-    if (parsed.data.state?.trim()) {
-      priceUrl.searchParams.set("filters[state]", parsed.data.state.trim());
+    if (queryState) {
+      priceUrl.searchParams.set("filters[state]", queryState);
     }
     if (parsed.data.district?.trim()) {
       priceUrl.searchParams.set("filters[district]", parsed.data.district.trim());
@@ -690,7 +708,7 @@ router.get("/mandi-prices", mandiLimiter, async (req, res): Promise<void> => {
       if (![minimumPrice, maximumPrice, modalPrice].every(Number.isFinite)) return [];
       return [
         {
-          crop: record.commodity ?? parsed.data.crop.trim(),
+          crop: record.commodity ?? queryCrop,
           market: record.market ?? "—",
           district: record.district ?? "—",
           state: record.state ?? "—",
@@ -715,7 +733,7 @@ router.get("/mandi-prices", mandiLimiter, async (req, res): Promise<void> => {
       status: records.length ? "live" : "unavailable",
       message: records.length
         ? `Showing ${records.length} official record${records.length === 1 ? "" : "s"} from the government mandi data feed.`
-        : "No matching official records were returned for this selection. Try another crop, district, or state.",
+        : "No matching official AGMARKNET records were returned. Showing researched Reference Prices where available.",
       source,
       records,
     });
@@ -724,11 +742,21 @@ router.get("/mandi-prices", mandiLimiter, async (req, res): Promise<void> => {
       ...responsePayload,
       messageHindi: records.length
         ? `सरकारी मंडी फ़ीड से ${records.length} आधिकारिक रिकॉर्ड दिखाए जा रहे हैं।`
-        : "इस खोज के लिए कोई आधिकारिक मंडी रिकॉर्ड नहीं मिला। दूसरी फसल, ज़िला या राज्य आज़माएँ।",
+        : "इस खोज के लिए कोई आधिकारिक AGMARKNET रिकॉर्ड नहीं मिला। उपलब्ध होने पर नीचे संदर्भ भाव दिखाए जा रहे हैं।",
+      ...(records.length ? {} : { referenceData }),
     });
   } catch (error) {
     req.log.warn({ err: sanitizeError(error) }, "Government mandi prices request failed");
-    res.status(502).json({ error: "Official mandi prices could not be reached. Please try again later." });
+    res.json({
+      ...SearchMandiPricesResponse.parse({
+        status: "unavailable",
+        message: "Official AGMARKNET mandi feed could not be reached right now. Showing researched Reference Prices instead (not live/real-time rates).",
+        source: "farmer.in (Reference Prices)",
+        records: [],
+      }),
+      messageHindi: "अभी सरकारी AGMARKNET मंडी फ़ीड से संपर्क नहीं हो सका। इसके बजाय शोध किए गए संदर्भ भाव दिखाए जा रहे हैं (ये लाइव भाव नहीं हैं)।",
+      referenceData,
+    });
   }
 });
 
