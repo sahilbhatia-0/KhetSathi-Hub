@@ -91,6 +91,8 @@ function logClerkDiagnostic(
     missingFields?: string[];
     unverifiedFields?: string[];
     hasCreatedSessionId?: boolean;
+    clientTrustState?: string | null;
+    strategies?: string[];
     error?: unknown;
   },
 ): void {
@@ -102,6 +104,8 @@ function logClerkDiagnostic(
     ...(details.missingFields ? { missingFields: details.missingFields } : {}),
     ...(details.unverifiedFields ? { unverifiedFields: details.unverifiedFields } : {}),
     ...(details.hasCreatedSessionId !== undefined ? { hasCreatedSessionId: details.hasCreatedSessionId } : {}),
+    ...(details.clientTrustState !== undefined ? { clientTrustState: details.clientTrustState } : {}),
+    ...(details.strategies && details.strategies.length > 0 ? { strategies: details.strategies } : {}),
     ...(errorCode ? { errorCode } : {}),
     ...(errorMessage ? { errorMessage } : {}),
   });
@@ -453,6 +457,58 @@ function NoticeBanner({ message }: { message: string }) {
   );
 }
 
+type SupportedChallengeStrategy = 'email_code' | 'phone_code' | 'totp' | 'backup_code';
+type LoginChallengeKind = 'client_trust' | 'second_factor' | 'first_factor';
+
+const CHALLENGE_STRATEGY_ORDER: SupportedChallengeStrategy[] = [
+  'email_code',
+  'phone_code',
+  'totp',
+  'backup_code',
+];
+
+function extractSupportedChallengeFactors(
+  factors: ReadonlyArray<unknown> | null | undefined,
+): Array<{ strategy: SupportedChallengeStrategy; safeIdentifier?: string }> {
+  if (!Array.isArray(factors)) return [];
+  const byStrategy = new Map<SupportedChallengeStrategy, string | undefined>();
+  for (const factor of factors) {
+    if (!factor || typeof factor !== 'object') continue;
+    const record = factor as { strategy?: unknown; safeIdentifier?: unknown };
+    if (
+      record.strategy === 'email_code' ||
+      record.strategy === 'phone_code' ||
+      record.strategy === 'totp' ||
+      record.strategy === 'backup_code'
+    ) {
+      if (!byStrategy.has(record.strategy)) {
+        const safeId =
+          typeof record.safeIdentifier === 'string' && record.safeIdentifier.trim()
+            ? record.safeIdentifier.trim()
+            : undefined;
+        byStrategy.set(record.strategy, safeId);
+      }
+    }
+  }
+  return CHALLENGE_STRATEGY_ORDER.filter((strategy) => byStrategy.has(strategy)).map((strategy) => ({
+    strategy,
+    safeIdentifier: byStrategy.get(strategy),
+  }));
+}
+
+function getStrategyLabel(strategy: SupportedChallengeStrategy, language: Language): string {
+  switch (strategy) {
+    case 'email_code':
+      return text(language, 'Email code', 'ईमेल कोड');
+    case 'phone_code':
+      return text(language, 'SMS code', 'SMS कोड');
+    case 'totp':
+      return text(language, 'Authenticator app', 'ऑथेंटिकेटर ऐप');
+    case 'backup_code':
+      return text(language, 'Backup code', 'बैकअप कोड');
+  }
+}
+
 function LoginForm({
   language,
   onSwitchMode,
@@ -462,17 +518,272 @@ function LoginForm({
 }) {
   const { signIn, fetchStatus } = useSignIn();
   const [, setLocation] = useLocation();
+  const [step, setStep] = useState<'credentials' | 'verify'>('credentials');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [challengeKind, setChallengeKind] = useState<LoginChallengeKind | null>(null);
+  const [availableFactors, setAvailableFactors] = useState<
+    Array<{ strategy: SupportedChallengeStrategy; safeIdentifier?: string }>
+  >([]);
+  const [activeStrategy, setActiveStrategy] = useState<SupportedChallengeStrategy | null>(null);
+  const [verificationCode, setVerificationCode] = useState('');
+  const [needsPasswordReset, setNeedsPasswordReset] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const busy = submitting || fetchStatus === 'fetching';
+
+  const activeFactor = availableFactors.find((item) => item.strategy === activeStrategy) ?? null;
+
+  const finalizeSignIn = async () => {
+    let navigated = false;
+    const { error: finalizeError } = await signIn.finalize({
+      navigate: ({ decorateUrl }) => {
+        navigated = true;
+        const rawTarget = basePath ? `${basePath}/` : '/';
+        const decorated = decorateUrl(rawTarget);
+        if (/^https?:\/\//i.test(decorated)) {
+          window.location.href = decorated;
+          return;
+        }
+        const internalPath =
+          basePath && decorated.startsWith(basePath)
+            ? decorated.slice(basePath.length) || '/'
+            : decorated || '/';
+        setLocation(internalPath);
+      },
+    });
+
+    if (finalizeError) {
+      logClerkDiagnostic('signin.finalize', {
+        status: signIn.status,
+        clientTrustState: signIn.clientTrustState ?? null,
+        error: finalizeError,
+      });
+      setError(
+        getClerkErrorMessage(
+          finalizeError,
+          text(language, 'Could not complete login. Please try again.', 'लॉगिन पूरा नहीं हो सका। फिर कोशिश करें।'),
+        ),
+      );
+      return;
+    }
+
+    if (!navigated) {
+      setLocation('/');
+    }
+  };
+
+  const resetLoginFlow = async () => {
+    setError(null);
+    setNotice(null);
+    setVerificationCode('');
+    setChallengeKind(null);
+    setAvailableFactors([]);
+    setActiveStrategy(null);
+    setNeedsPasswordReset(false);
+    try {
+      await signIn.reset();
+    } catch {
+      // Safe to return to login form even if local state is already cleared
+    }
+    setStep('credentials');
+  };
+
+  const sendChallengeCode = async (
+    kind: LoginChallengeKind,
+    strategy: SupportedChallengeStrategy,
+    safeIdentifier?: string,
+    isResend = false,
+  ): Promise<boolean> => {
+    if (strategy === 'totp') {
+      setNotice(
+        text(
+          language,
+          'Enter the 6-digit code from your authenticator app.',
+          'अपने ऑथेंटिकेटर ऐप का 6 अंकों का कोड लिखें।',
+        ),
+      );
+      return true;
+    }
+
+    if (strategy === 'backup_code') {
+      setNotice(
+        text(
+          language,
+          'Enter one of your account backup codes.',
+          'अपने खाते का कोई एक बैकअप कोड लिखें।',
+        ),
+      );
+      return true;
+    }
+
+    const sendResult =
+      kind === 'first_factor'
+        ? strategy === 'email_code'
+          ? await signIn.emailCode.sendCode()
+          : await signIn.phoneCode.sendCode()
+        : strategy === 'email_code'
+          ? await signIn.mfa.sendEmailCode()
+          : await signIn.mfa.sendPhoneCode();
+
+    if (sendResult.error) {
+      logClerkDiagnostic(isResend ? `signin.resend_${kind}_${strategy}` : `signin.send_${kind}_${strategy}`, {
+        status: signIn.status,
+        clientTrustState: signIn.clientTrustState ?? null,
+        error: sendResult.error,
+      });
+      setError(
+        getClerkErrorMessage(
+          sendResult.error,
+          strategy === 'email_code'
+            ? text(language, 'Could not send email verification code. Please try again.', 'ईमेल सत्यापन कोड नहीं भेजा जा सका। फिर कोशिश करें।')
+            : text(language, 'Could not send SMS verification code. Please try again.', 'SMS सत्यापन कोड नहीं भेजा जा सका। फिर कोशिश करें।'),
+        ),
+      );
+      return false;
+    }
+
+    const targetText =
+      safeIdentifier ??
+      (strategy === 'email_code'
+        ? email.trim() || text(language, 'your email address', 'आपके ईमेल पते')
+        : text(language, 'your registered phone number', 'आपके पंजीकृत मोबाइल नंबर'));
+
+    setVerificationCode('');
+    setNotice(
+      strategy === 'email_code'
+        ? isResend
+          ? text(language, `A new verification code was sent to ${targetText}.`, `${targetText} पर नया सत्यापन कोड भेजा गया है।`)
+          : text(language, `We sent a verification code to ${targetText}.`, `हमने ${targetText} पर सत्यापन कोड भेजा है।`)
+        : isResend
+          ? text(language, `A new SMS code was sent to ${targetText}.`, `${targetText} पर नया SMS कोड भेजा गया है।`)
+          : text(language, `We sent an SMS verification code to ${targetText}.`, `हमने ${targetText} पर SMS सत्यापन कोड भेजा है।`),
+    );
+    return true;
+  };
+
+  const handlePostAuthStatus = async (source: 'password' | 'verify') => {
+    const status = signIn.status;
+
+    if (status === 'complete') {
+      await finalizeSignIn();
+      return;
+    }
+
+    if (status === 'needs_new_password') {
+      logClerkDiagnostic(`signin.needs_new_password_after_${source}`, {
+        status,
+        clientTrustState: signIn.clientTrustState ?? null,
+      });
+      setNeedsPasswordReset(true);
+      setStep('credentials');
+      setError(
+        text(
+          language,
+          'For your account security, you need to reset your password before signing in.',
+          'आपके खाते की सुरक्षा के लिए, लॉगिन करने से पहले पासवर्ड रीसेट करना आवश्यक है।',
+        ),
+      );
+      return;
+    }
+
+    if (status === 'needs_client_trust' || status === 'needs_second_factor') {
+      const kind: LoginChallengeKind = status === 'needs_client_trust' ? 'client_trust' : 'second_factor';
+      const factors = extractSupportedChallengeFactors(signIn.supportedSecondFactors);
+
+      logClerkDiagnostic(`signin.${status}_after_${source}`, {
+        status,
+        clientTrustState: signIn.clientTrustState ?? null,
+        strategies: factors.map((item) => item.strategy),
+      });
+
+      if (factors.length === 0) {
+        if (kind === 'client_trust') {
+          const fallbackEmailTarget = email.trim() || undefined;
+          setChallengeKind('client_trust');
+          setAvailableFactors([{ strategy: 'email_code', safeIdentifier: fallbackEmailTarget }]);
+          setActiveStrategy('email_code');
+          setStep('verify');
+          const sent = await sendChallengeCode('client_trust', 'email_code', fallbackEmailTarget, false);
+          if (!sent) {
+            setNeedsPasswordReset(true);
+          }
+          return;
+        }
+
+        setNeedsPasswordReset(true);
+        setError(
+          text(
+            language,
+            'Two-step verification is enabled on this account, but no supported verification method is available here. Try resetting your password or contact support.',
+            'इस खाते पर दो-चरणीय सत्यापन सक्रिय है, लेकिन यहाँ कोई समर्थित सत्यापन तरीका उपलब्ध नहीं है। पासवर्ड रीसेट करें या सहायता से संपर्क करें।',
+          ),
+        );
+        return;
+      }
+
+      const preferred = factors[0];
+      setChallengeKind(kind);
+      setAvailableFactors(factors);
+      setActiveStrategy(preferred.strategy);
+      setStep('verify');
+      await sendChallengeCode(kind, preferred.strategy, preferred.safeIdentifier, false);
+      return;
+    }
+
+    if (status === 'needs_first_factor') {
+      const factors = extractSupportedChallengeFactors(signIn.supportedFirstFactors).filter(
+        (item) => item.strategy === 'email_code' || item.strategy === 'phone_code',
+      );
+
+      logClerkDiagnostic(`signin.needs_first_factor_after_${source}`, {
+        status,
+        strategies: factors.map((item) => item.strategy),
+      });
+
+      if (factors.length === 0) {
+        setNeedsPasswordReset(true);
+        setError(
+          text(
+            language,
+            'Your account needs another sign-in step that is not supported here. Try resetting your password.',
+            'आपके खाते को लॉगिन के लिए एक और चरण की आवश्यकता है। कृपया पासवर्ड रीसेट करने की कोशिश करें।',
+          ),
+        );
+        return;
+      }
+
+      const preferred = factors[0];
+      setChallengeKind('first_factor');
+      setAvailableFactors(factors);
+      setActiveStrategy(preferred.strategy);
+      setStep('verify');
+      await sendChallengeCode('first_factor', preferred.strategy, preferred.safeIdentifier, false);
+      return;
+    }
+
+    logClerkDiagnostic(`signin.unexpected_status_after_${source}`, {
+      status,
+      clientTrustState: signIn.clientTrustState ?? null,
+    });
+    setNeedsPasswordReset(true);
+    setError(
+      text(
+        language,
+        'Your sign-in could not be completed automatically. Please try again or reset your password.',
+        'लॉगिन अपने आप पूरा नहीं हो सका। कृपया फिर कोशिश करें या पासवर्ड रीसेट करें।',
+      ),
+    );
+  };
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setError(null);
+    setNotice(null);
+    setNeedsPasswordReset(false);
 
     if (!isValidEmail(email)) {
       setError(text(language, 'Please enter a valid email address.', 'कृपया सही ईमेल पता लिखें।'));
@@ -491,6 +802,11 @@ function LoginForm({
       });
 
       if (signInError) {
+        logClerkDiagnostic('signin.password', {
+          status: signIn.status,
+          clientTrustState: signIn.clientTrustState ?? null,
+          error: signInError,
+        });
         setError(
           getClerkErrorMessage(
             signInError,
@@ -500,28 +816,9 @@ function LoginForm({
         return;
       }
 
-      if (signIn.status === 'complete') {
-        const { error: finalizeError } = await signIn.finalize();
-        if (finalizeError) {
-          setError(
-            getClerkErrorMessage(
-              finalizeError,
-              text(language, 'Could not complete login. Please try again.', 'लॉगिन पूरा नहीं हो सका। फिर कोशिश करें।'),
-            ),
-          );
-          return;
-        }
-        setLocation('/');
-      } else {
-        setError(
-          text(
-            language,
-            'Additional verification is required for this account. Try resetting your password if needed.',
-            'इस खाते के लिए अतिरिक्त सत्यापन आवश्यक है। ज़रूरत हो तो पासवर्ड रीसेट करें।',
-          ),
-        );
-      }
+      await handlePostAuthStatus('password');
     } catch (err) {
+      logClerkDiagnostic('signin.password.exception', { error: err });
       setError(
         getClerkErrorMessage(
           err,
@@ -532,6 +829,239 @@ function LoginForm({
       setSubmitting(false);
     }
   };
+
+  const handleSwitchStrategy = async (strategy: SupportedChallengeStrategy) => {
+    if (!challengeKind || strategy === activeStrategy || busy) return;
+    setError(null);
+    setNotice(null);
+    setVerificationCode('');
+    setActiveStrategy(strategy);
+
+    const factor = availableFactors.find((item) => item.strategy === strategy);
+    setSubmitting(true);
+    try {
+      await sendChallengeCode(challengeKind, strategy, factor?.safeIdentifier, false);
+    } catch (err) {
+      logClerkDiagnostic(`signin.switch_${strategy}.exception`, { error: err });
+      setError(
+        getClerkErrorMessage(
+          err,
+          text(language, 'Could not switch verification method. Please try again.', 'सत्यापन तरीका बदला नहीं जा सका। फिर कोशिश करें।'),
+        ),
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResendCode = async () => {
+    if (!challengeKind || !activeStrategy || busy) return;
+    if (activeStrategy !== 'email_code' && activeStrategy !== 'phone_code') return;
+
+    setError(null);
+    setNotice(null);
+    setSubmitting(true);
+    try {
+      await sendChallengeCode(challengeKind, activeStrategy, activeFactor?.safeIdentifier, true);
+    } catch (err) {
+      logClerkDiagnostic(`signin.resend_${activeStrategy}.exception`, { error: err });
+      setError(
+        getClerkErrorMessage(
+          err,
+          text(language, 'Could not resend code. Please try again.', 'कोड दोबारा नहीं भेजा जा सका। फिर कोशिश करें।'),
+        ),
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleVerifySubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!challengeKind || !activeStrategy) return;
+    setError(null);
+
+    const cleanedCode = verificationCode.trim();
+    if (cleanedCode.length < 4) {
+      setError(
+        text(language, 'Please enter your verification code.', 'कृपया अपना सत्यापन कोड लिखें।'),
+      );
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const verifyResult =
+        challengeKind === 'first_factor'
+          ? activeStrategy === 'email_code'
+            ? await signIn.emailCode.verifyCode({ code: cleanedCode })
+            : await signIn.phoneCode.verifyCode({ code: cleanedCode })
+          : activeStrategy === 'email_code'
+            ? await signIn.mfa.verifyEmailCode({ code: cleanedCode })
+            : activeStrategy === 'phone_code'
+              ? await signIn.mfa.verifyPhoneCode({ code: cleanedCode })
+              : activeStrategy === 'totp'
+                ? await signIn.mfa.verifyTOTP({ code: cleanedCode })
+                : await signIn.mfa.verifyBackupCode({ code: cleanedCode });
+
+      if (verifyResult.error) {
+        logClerkDiagnostic(`signin.verify_${challengeKind}_${activeStrategy}`, {
+          status: signIn.status,
+          clientTrustState: signIn.clientTrustState ?? null,
+          error: verifyResult.error,
+        });
+        setError(
+          getClerkErrorMessage(
+            verifyResult.error,
+            text(language, 'That code is invalid or expired. Please try again.', 'यह कोड गलत या पुराना है। फिर कोशिश करें।'),
+          ),
+        );
+        return;
+      }
+
+      setNotice(null);
+      setVerificationCode('');
+      await handlePostAuthStatus('verify');
+    } catch (err) {
+      logClerkDiagnostic(`signin.verify_${challengeKind}_${activeStrategy}.exception`, { error: err });
+      setError(
+        getClerkErrorMessage(
+          err,
+          text(language, 'Could not verify code. Please try again.', 'कोड सत्यापित नहीं हो सका। फिर कोशिश करें।'),
+        ),
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (step === 'verify' && challengeKind && activeStrategy) {
+    const canResend = activeStrategy === 'email_code' || activeStrategy === 'phone_code';
+    const heading =
+      challengeKind === 'client_trust'
+        ? text(language, 'Verify This Device', 'इस डिवाइस को सत्यापित करें')
+        : challengeKind === 'second_factor'
+          ? text(language, 'Two-Step Verification', 'दो-चरणीय सत्यापन')
+          : text(language, 'Verify Your Sign-In', 'अपना लॉगिन सत्यापित करें');
+    const description =
+      challengeKind === 'client_trust'
+        ? text(
+            language,
+            'Because you are signing in from a new browser or device, please enter the verification code to protect your account.',
+            'आप नए ब्राउज़र या डिवाइस से लॉगिन कर रहे हैं। अपने खाते की सुरक्षा के लिए सत्यापन कोड दर्ज करें।',
+          )
+        : challengeKind === 'second_factor'
+          ? text(
+              language,
+              'Enter your second-step verification code to finish logging in.',
+              'लॉगिन पूरा करने के लिए अपना दूसरा सत्यापन कोड दर्ज करें।',
+            )
+          : text(
+              language,
+              'Enter the verification code to finish signing in to KhetSathi.',
+              'खेतसाथी में लॉगिन पूरा करने के लिए सत्यापन कोड दर्ज करें।',
+            );
+
+    return (
+      <form onSubmit={handleVerifySubmit} className="space-y-4" noValidate>
+        <div>
+          <h2 className="display-title text-xl font-extrabold text-[#163620]">{heading}</h2>
+          <p className="mt-1 text-xs leading-5 text-[#4b5f4e]">{description}</p>
+        </div>
+
+        {availableFactors.length > 1 && (
+          <div className="flex flex-wrap gap-2">
+            {availableFactors.map((factor) => {
+              const selected = factor.strategy === activeStrategy;
+              return (
+                <button
+                  key={factor.strategy}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleSwitchStrategy(factor.strategy)}
+                  className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                    selected
+                      ? 'border-[#1F5030] bg-[#1F5030] text-white'
+                      : 'border-[#cdd6c4] bg-white/80 text-[#23472d] hover:bg-white'
+                  }`}
+                >
+                  {getStrategyLabel(factor.strategy, language)}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {notice && <NoticeBanner message={notice} />}
+
+        <FormInputField
+          id="ks-login-verify-code"
+          label={
+            activeStrategy === 'backup_code'
+              ? text(language, 'Backup Code', 'बैकअप कोड')
+              : text(language, 'Verification Code', 'सत्यापन कोड')
+          }
+          value={verificationCode}
+          onChange={setVerificationCode}
+          placeholder={activeStrategy === 'backup_code' ? 'xxxxxxxx' : '123456'}
+          autoComplete="one-time-code"
+          testId="input-login-verify-code"
+        />
+
+        {error && <ErrorBanner message={error} />}
+
+        <button
+          type="submit"
+          disabled={busy}
+          className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#1F5030] px-5 text-sm font-semibold text-white shadow-[0_6px_18px_rgba(20,56,33,0.22)] transition-colors hover:bg-[#184126] disabled:cursor-not-allowed disabled:opacity-60"
+          data-testid="button-login-verify-submit"
+        >
+          {busy && <Loader2 size={16} className="animate-spin" />}
+          {busy
+            ? text(language, 'Verifying…', 'सत्यापित हो रहा है…')
+            : text(language, 'Verify & Login', 'सत्यापित करें और लॉगिन करें')}
+        </button>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+          {canResend ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleResendCode()}
+              className="font-semibold text-[#1F5030] hover:underline underline-offset-4 disabled:opacity-60"
+              data-testid="button-login-resend-code"
+            >
+              {text(language, 'Resend code', 'कोड फिर भेजें')}
+            </button>
+          ) : (
+            <span />
+          )}
+
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void resetLoginFlow()}
+            className="font-semibold text-[#4b5f4e] hover:text-[#1F5030] hover:underline underline-offset-4"
+            data-testid="button-login-change-account"
+          >
+            {text(language, 'Use a different account', 'दूसरा खाता उपयोग करें')}
+          </button>
+        </div>
+
+        {needsPasswordReset && (
+          <div className="text-center">
+            <button
+              type="button"
+              onClick={() => onSwitchMode('forgot')}
+              className="text-xs font-semibold text-[#235233] hover:underline underline-offset-4"
+            >
+              {text(language, 'Reset your password', 'अपना पासवर्ड रीसेट करें')}
+            </button>
+          </div>
+        )}
+      </form>
+    );
+  }
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4" noValidate>
@@ -593,6 +1123,16 @@ function LoginForm({
 
       {error && <ErrorBanner message={error} />}
 
+      {needsPasswordReset && (
+        <button
+          type="button"
+          onClick={() => onSwitchMode('forgot')}
+          className="inline-flex min-h-10 w-full items-center justify-center rounded-xl border border-[#1F5030]/35 bg-white/80 px-4 text-xs font-semibold text-[#1F5030] transition-colors hover:bg-white"
+        >
+          {text(language, 'Reset Password Now', 'अभी पासवर्ड रीसेट करें')}
+        </button>
+      )}
+
       <button
         type="submit"
         disabled={busy}
@@ -633,16 +1173,60 @@ function ForgotPasswordForm({
   const [code, setCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [passwordUpdated, setPasswordUpdated] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const busy = submitting || fetchStatus === 'fetching';
 
+  const finalizeResetSignIn = async () => {
+    let navigated = false;
+    const { error: finalizeError } = await signIn.finalize({
+      navigate: ({ decorateUrl }) => {
+        navigated = true;
+        const rawTarget = basePath ? `${basePath}/` : '/';
+        const decorated = decorateUrl(rawTarget);
+        if (/^https?:\/\//i.test(decorated)) {
+          window.location.href = decorated;
+          return;
+        }
+        const internalPath =
+          basePath && decorated.startsWith(basePath)
+            ? decorated.slice(basePath.length) || '/'
+            : decorated || '/';
+        setLocation(internalPath);
+      },
+    });
+    if (finalizeError) {
+      logClerkDiagnostic('forgot.finalize', {
+        status: signIn.status,
+        clientTrustState: signIn.clientTrustState ?? null,
+        error: finalizeError,
+      });
+      setError(
+        getClerkErrorMessage(
+          finalizeError,
+          text(
+            language,
+            'Your password was updated, but we could not start your session automatically. Please log in with your new password.',
+            'आपका पासवर्ड बदल दिया गया है, लेकिन लॉगिन अपने आप पूरा नहीं हो सका। कृपया नए पासवर्ड से लॉगिन करें।',
+          ),
+        ),
+      );
+      setPasswordUpdated(true);
+      return;
+    }
+    if (!navigated) {
+      setLocation('/');
+    }
+  };
+
   const handleSendCode = async (event: FormEvent) => {
     event.preventDefault();
     setError(null);
     setNotice(null);
+    setPasswordUpdated(false);
 
     if (!isValidEmail(email)) {
       setError(text(language, 'Please enter a valid email address.', 'कृपया सही ईमेल पता लिखें।'));
@@ -653,6 +1237,7 @@ function ForgotPasswordForm({
     try {
       const { error: createErr } = await signIn.create({ identifier: email.trim() });
       if (createErr) {
+        logClerkDiagnostic('forgot.create', { status: signIn.status, error: createErr });
         setError(
           getClerkErrorMessage(
             createErr,
@@ -664,6 +1249,7 @@ function ForgotPasswordForm({
 
       const { error: sendErr } = await signIn.resetPasswordEmailCode.sendCode();
       if (sendErr) {
+        logClerkDiagnostic('forgot.sendCode', { status: signIn.status, error: sendErr });
         setError(
           getClerkErrorMessage(
             sendErr,
@@ -682,10 +1268,49 @@ function ForgotPasswordForm({
       );
       setStep('reset');
     } catch (err) {
+      logClerkDiagnostic('forgot.sendCode.exception', { error: err });
       setError(
         getClerkErrorMessage(
           err,
           text(language, 'Unable to send reset code right now.', 'अभी रीसेट कोड नहीं भेजा जा सका।'),
+        ),
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResendCode = async () => {
+    if (busy) return;
+    setError(null);
+    setNotice(null);
+    setSubmitting(true);
+    try {
+      const { error: sendErr } = await signIn.resetPasswordEmailCode.sendCode();
+      if (sendErr) {
+        logClerkDiagnostic('forgot.resendCode', { status: signIn.status, error: sendErr });
+        setError(
+          getClerkErrorMessage(
+            sendErr,
+            text(language, 'Could not resend reset code. Please try again.', 'रीसेट कोड दोबारा नहीं भेजा जा सका। फिर कोशिश करें।'),
+          ),
+        );
+        return;
+      }
+      setCode('');
+      setNotice(
+        text(
+          language,
+          'A new reset code has been sent to your email.',
+          'आपके ईमेल पर नया रीसेट कोड भेजा गया है।',
+        ),
+      );
+    } catch (err) {
+      logClerkDiagnostic('forgot.resendCode.exception', { error: err });
+      setError(
+        getClerkErrorMessage(
+          err,
+          text(language, 'Could not resend reset code right now.', 'अभी रीसेट कोड दोबारा नहीं भेजा जा सका।'),
         ),
       );
     } finally {
@@ -712,6 +1337,7 @@ function ForgotPasswordForm({
         code: code.trim(),
       });
       if (verifyErr) {
+        logClerkDiagnostic('forgot.verifyCode', { status: signIn.status, error: verifyErr });
         setError(
           getClerkErrorMessage(
             verifyErr,
@@ -726,6 +1352,7 @@ function ForgotPasswordForm({
         signOutOfOtherSessions: true,
       });
       if (submitErr) {
+        logClerkDiagnostic('forgot.submitPassword', { status: signIn.status, error: submitErr });
         setError(
           getClerkErrorMessage(
             submitErr,
@@ -736,12 +1363,23 @@ function ForgotPasswordForm({
       }
 
       if (signIn.status === 'complete') {
-        await signIn.finalize();
-        setLocation('/');
+        await finalizeResetSignIn();
       } else {
-        onSwitchMode('login');
+        logClerkDiagnostic('forgot.incomplete_after_password_reset', {
+          status: signIn.status,
+          clientTrustState: signIn.clientTrustState ?? null,
+        });
+        setPasswordUpdated(true);
+        setNotice(
+          text(
+            language,
+            'Your password has been updated. Please log in with your new password to complete verification.',
+            'आपका पासवर्ड बदल दिया गया है। सत्यापन पूरा करने के लिए कृपया नए पासवर्ड से लॉगिन करें।',
+          ),
+        );
       }
     } catch (err) {
+      logClerkDiagnostic('forgot.submitPassword.exception', { error: err });
       setError(
         getClerkErrorMessage(
           err,
@@ -789,14 +1427,32 @@ function ForgotPasswordForm({
         {text(language, 'Send Reset Code', 'रीसेट कोड भेजें')}
       </button>
     </form>
+  ) : passwordUpdated ? (
+    <div className="space-y-4">
+      <div>
+        <h2 className="display-title text-xl font-extrabold text-[#163620]">
+          {text(language, 'Password Updated', 'पासवर्ड अपडेट हो गया')}
+        </h2>
+      </div>
+      {notice && <NoticeBanner message={notice} />}
+      {error && <ErrorBanner message={error} />}
+      <button
+        type="button"
+        onClick={() => onSwitchMode('login')}
+        className="inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-[#1F5030] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#184126]"
+      >
+        {text(language, 'Go to Login', 'लॉगिन पर जाएँ')}
+      </button>
+    </div>
   ) : (
     <form onSubmit={handleResetPassword} className="space-y-4" noValidate>
       <div>
         <h2 className="display-title text-xl font-extrabold text-[#163620]">
           {text(language, 'Set New Password', 'नया पासवर्ड बनाएँ')}
         </h2>
-        {notice && <p className="mt-1 text-xs text-[#235233]">{notice}</p>}
       </div>
+
+      {notice && <NoticeBanner message={notice} />}
 
       <FormInputField
         id="ks-reset-code"
@@ -820,7 +1476,11 @@ function ForgotPasswordForm({
             type="button"
             onClick={() => setShowPassword((prev) => !prev)}
             className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-[#49614d] hover:bg-[#eaf0e5]"
-            aria-label={showPassword ? 'Hide password' : 'Show password'}
+            aria-label={
+              showPassword
+                ? text(language, 'Hide password', 'पासवर्ड छिपाएँ')
+                : text(language, 'Show password', 'पासवर्ड दिखाएँ')
+            }
           >
             {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
           </button>
@@ -837,6 +1497,29 @@ function ForgotPasswordForm({
         {busy && <Loader2 size={16} className="animate-spin" />}
         {text(language, 'Update Password', 'पासवर्ड अपडेट करें')}
       </button>
+
+      <div className="flex items-center justify-between pt-1 text-xs">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void handleResendCode()}
+          className="font-semibold text-[#1F5030] hover:underline underline-offset-4 disabled:opacity-60"
+        >
+          {text(language, 'Resend code', 'कोड फिर भेजें')}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            setError(null);
+            setNotice(null);
+            setStep('email');
+          }}
+          className="font-semibold text-[#4b5f4e] hover:text-[#1F5030] hover:underline underline-offset-4"
+        >
+          {text(language, 'Change email', 'ईमेल बदलें')}
+        </button>
+      </div>
     </form>
   );
 }

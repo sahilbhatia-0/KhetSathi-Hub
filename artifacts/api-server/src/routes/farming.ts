@@ -666,10 +666,10 @@ router.get("/mandi-prices", mandiLimiter, async (req, res): Promise<void> => {
   });
 
   const source = "Government of India data.gov.in — AGMARKNET";
-  const referenceMessage =
-    "Live AGMARKNET mandi feed is not configured on this server. Showing researched Reference Prices instead (not live/real-time rates).";
-  const referenceMessageHindi =
-    "इस सर्वर पर लाइव AGMARKNET मंडी फ़ीड अभी कॉन्फ़िगर नहीं है। इसके बजाय शोध किए गए संदर्भ भाव दिखाए जा रहे हैं (ये लाइव/रीयल-टाइम भाव नहीं हैं)।";
+  const fallbackMessage =
+    "Showing latest published mandi rates (not a real-time feed).";
+  const fallbackMessageHindi =
+    "नवीनतम प्रकाशित मंडी भाव दिखाए जा रहे हैं (ये रीयल-टाइम फ़ीड नहीं हैं)।";
 
   const apiKey = process.env.DATA_GOV_IN_API_KEY;
   if (!apiKey || queryCrop.length < 2) {
@@ -677,14 +677,14 @@ router.get("/mandi-prices", mandiLimiter, async (req, res): Promise<void> => {
       ...SearchMandiPricesResponse.parse({
         status: "unavailable",
         message: apiKey
-          ? "Showing researched Reference Prices. Search a crop to query live AGMARKNET rates."
-          : referenceMessage,
-        source: apiKey ? source : "farmer.in (Reference Prices)",
+          ? "Search a crop to query live AGMARKNET rates. Showing latest published mandi rates below."
+          : fallbackMessage,
+        source: apiKey ? source : "farmer.in",
         records: [],
       }),
       messageHindi: apiKey
-        ? "शोध किए गए संदर्भ भाव दिखाए जा रहे हैं। लाइव AGMARKNET भाव देखने के लिए किसी फसल की खोज करें।"
-        : referenceMessageHindi,
+        ? "लाइव AGMARKNET भाव देखने के लिए किसी फसल की खोज करें। नीचे नवीनतम प्रकाशित मंडी भाव दिखाए जा रहे हैं।"
+        : fallbackMessageHindi,
       referenceData,
     });
     return;
@@ -742,7 +742,7 @@ router.get("/mandi-prices", mandiLimiter, async (req, res): Promise<void> => {
       status: records.length ? "live" : "unavailable",
       message: records.length
         ? `Showing ${records.length} official record${records.length === 1 ? "" : "s"} from the government mandi data feed.`
-        : "No matching official AGMARKNET records were returned. Showing researched Reference Prices where available.",
+        : "No matching official AGMARKNET records were returned. Showing latest published mandi rates where available.",
       source,
       records,
     });
@@ -751,7 +751,7 @@ router.get("/mandi-prices", mandiLimiter, async (req, res): Promise<void> => {
       ...responsePayload,
       messageHindi: records.length
         ? `सरकारी मंडी फ़ीड से ${records.length} आधिकारिक रिकॉर्ड दिखाए जा रहे हैं।`
-        : "इस खोज के लिए कोई आधिकारिक AGMARKNET रिकॉर्ड नहीं मिला। उपलब्ध होने पर नीचे संदर्भ भाव दिखाए जा रहे हैं।",
+        : "इस खोज के लिए कोई आधिकारिक AGMARKNET रिकॉर्ड नहीं मिला। उपलब्ध होने पर नीचे नवीनतम प्रकाशित भाव दिखाए जा रहे हैं।",
       ...(records.length ? {} : { referenceData }),
     });
   } catch (error) {
@@ -759,11 +759,11 @@ router.get("/mandi-prices", mandiLimiter, async (req, res): Promise<void> => {
     res.json({
       ...SearchMandiPricesResponse.parse({
         status: "unavailable",
-        message: "Official AGMARKNET mandi feed could not be reached right now. Showing researched Reference Prices instead (not live/real-time rates).",
-        source: "farmer.in (Reference Prices)",
+        message: "Official AGMARKNET mandi feed could not be reached right now. Showing latest published mandi rates (not a real-time feed).",
+        source: "farmer.in",
         records: [],
       }),
-      messageHindi: "अभी सरकारी AGMARKNET मंडी फ़ीड से संपर्क नहीं हो सका। इसके बजाय शोध किए गए संदर्भ भाव दिखाए जा रहे हैं (ये लाइव भाव नहीं हैं)।",
+      messageHindi: "अभी सरकारी AGMARKNET मंडी फ़ीड से संपर्क नहीं हो सका। नवीनतम प्रकाशित मंडी भाव दिखाए जा रहे हैं (ये रीयल-टाइम फ़ीड नहीं हैं)।",
       referenceData,
     });
   }

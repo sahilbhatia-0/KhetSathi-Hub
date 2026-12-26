@@ -21,8 +21,8 @@ export const MANDI_REFERENCE_NOTICE = {
 };
 
 export const HIMACHAL_REFERENCE_META = {
-  titleEn: "Himachal Pradesh Reference Prices",
-  titleHi: "हिमाचल प्रदेश संदर्भ भाव",
+  titleEn: "Himachal Pradesh Mandi Prices",
+  titleHi: "हिमाचल प्रदेश मंडी भाव",
   reportingDate: "24 December 2026",
   reportingDateHindi: "24 दिसंबर 2026",
   unit: "₹/quintal",
@@ -31,8 +31,8 @@ export const HIMACHAL_REFERENCE_META = {
 };
 
 export const ALL_INDIA_REFERENCE_META = {
-  titleEn: "All-India Reference Prices",
-  titleHi: "अखिल भारतीय संदर्भ भाव",
+  titleEn: "All-India Mandi Prices",
+  titleHi: "अखिल भारतीय मंडी भाव",
   reportingDate: "26 December 2026",
   reportingDateHindi: "26 दिसंबर 2026",
   unit: "₹/quintal",
@@ -334,11 +334,11 @@ export function getFilteredMandiReferenceData(params: {
     allIndiaMeta: ALL_INDIA_REFERENCE_META,
     stateFilterNote:
       !isAllStates && !isHimachalSelected
-        ? `State-specific reference prices are currently stored for Himachal Pradesh only. Showing All-India reference prices below for ${params.state?.trim()}.`
+        ? `State-specific mandi data is currently stored for Himachal Pradesh only. Showing All-India published rates below for ${params.state?.trim()}.`
         : null,
     stateFilterNoteHindi:
       !isAllStates && !isHimachalSelected
-        ? `अभी राज्य-वार संदर्भ भाव केवल हिमाचल प्रदेश के लिए उपलब्ध हैं। ${params.state?.trim()} के लिए नीचे अखिल भारतीय संदर्भ भाव दिखाए जा रहे हैं।`
+        ? `अभी राज्य-वार मंडी डेटा केवल हिमाचल प्रदेश के लिए उपलब्ध है। ${params.state?.trim()} के लिए नीचे अखिल भारतीय प्रकाशित भाव दिखाए जा रहे हैं।`
         : null,
     himachalPradesh,
     allIndia,

@@ -148,8 +148,8 @@ export function MandiPricesPage({ language }: { language: Language }) {
         title={text(language, 'Mandi Prices', 'मंडी भाव')}
         description={text(
           language,
-          'Uses official AGMARKNET live prices when configured, and displays researched Reference Prices when live data is unavailable.',
-          'कॉन्फ़िगर होने पर सरकारी AGMARKNET लाइव भाव दिखाता है, और लाइव डेटा उपलब्ध न होने पर शोध किए गए संदर्भ भाव दिखाता है।',
+          'Official AGMARKNET live prices when configured, or latest published regional and national mandi rates with source and reporting date.',
+          'कॉन्फ़िगर होने पर सरकारी AGMARKNET लाइव भाव, या स्रोत व रिपोर्टिंग तारीख़ के साथ नवीनतम प्रकाशित क्षेत्रीय और राष्ट्रीय मंडी भाव।',
         )}
       />
 
@@ -310,34 +310,23 @@ export function MandiPricesPage({ language }: { language: Language }) {
         />
       ) : result ? (
         <section className="space-y-6" data-testid="mandi-results">
-          {/* Status Banner */}
-          <div
-            className={`rounded-2xl border p-4 sm:p-5 ${
-              result.status === 'live'
-                ? 'border-[#cadbc2] bg-[#eef5e7]'
-                : 'border-[#e6d8b1] bg-[#fcf4de]'
-            }`}
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              <Info size={16} className="shrink-0 text-[#66511c]" />
-              <p className="text-sm font-extrabold text-[#2f4f32]">
-                {result.status === 'live'
-                  ? text(language, 'Official Live AGMARKNET Records', 'सरकारी लाइव AGMARKNET रिकॉर्ड')
-                  : text(language, 'Reference Prices', 'संदर्भ भाव (Reference Prices)')}
+          {/* Status Banner (shown only for official live AGMARKNET results) */}
+          {result.status === 'live' && (
+            <div className="rounded-2xl border border-[#cadbc2] bg-[#eef5e7] p-4 sm:p-5">
+              <div className="flex flex-wrap items-center gap-2">
+                <Info size={16} className="shrink-0 text-[#2f4f32]" />
+                <p className="text-sm font-extrabold text-[#2f4f32]">
+                  {text(language, 'Official Live AGMARKNET Records', 'सरकारी लाइव AGMARKNET रिकॉर्ड')}
+                </p>
+              </div>
+              <p className="mt-1.5 text-sm leading-6 text-[#4d5d4d]">
+                {language === 'hi' && result.messageHindi ? result.messageHindi : result.message}
+              </p>
+              <p className="mt-2 text-xs text-[#6f7b6d]">
+                {text(language, 'Source', 'स्रोत')}: {result.source}
               </p>
             </div>
-            <p className="mt-1.5 text-sm leading-6 text-[#4d5d4d]">
-              {language === 'hi' && result.messageHindi ? result.messageHindi : result.message}
-            </p>
-            {referenceData && (
-              <p className="mt-2 rounded-xl bg-white/70 px-3 py-2 text-xs font-semibold text-[#5e4b15]">
-                {language === 'hi' ? referenceData.noticeHindi : referenceData.notice}
-              </p>
-            )}
-            <p className="mt-2 text-xs text-[#6f7b6d]">
-              {text(language, 'Source', 'स्रोत')}: {result.source}
-            </p>
-          </div>
+          )}
 
           {/* LIVE AGMARKNET RESULTS (PRIMARY SOURCE) */}
           {result.status === 'live' && (
@@ -419,7 +408,7 @@ export function MandiPricesPage({ language }: { language: Language }) {
             </>
           )}
 
-          {/* RESEARCHED REFERENCE PRICES (WHEN LIVE FEED IS UNAVAILABLE) */}
+          {/* STORED PUBLISHED MANDI PRICES (WHEN LIVE FEED IS UNAVAILABLE) */}
           {referenceData && (
             <div className="space-y-8">
               {referenceData.stateFilterNote && (
@@ -436,8 +425,8 @@ export function MandiPricesPage({ language }: { language: Language }) {
                   <p className="max-w-md text-sm leading-6 text-[#5f6c5e]">
                     {text(
                       language,
-                      `No Reference Prices found matching "${crop.trim()}". Click "All" to view all Himachal Pradesh and All-India reference rates.`,
-                      `"${crop.trim()}" के लिए कोई संदर्भ भाव नहीं मिला। सभी हिमाचल प्रदेश और अखिल भारतीय संदर्भ भाव देखने के लिए "सभी" चुनें।`,
+                      `No mandi prices found matching "${crop.trim()}". Click "All" to view all Himachal Pradesh and All-India rates.`,
+                      `"${crop.trim()}" के लिए कोई मंडी भाव नहीं मिला। सभी हिमाचल प्रदेश और अखिल भारतीय भाव देखने के लिए "सभी" चुनें।`,
                     )}
                   </p>
                   <button
@@ -450,12 +439,12 @@ export function MandiPricesPage({ language }: { language: Language }) {
                     }}
                     className="secondary-btn mt-4"
                   >
-                    {text(language, 'Show All Reference Prices', 'सभी संदर्भ भाव देखें')}
+                    {text(language, 'Show All Mandi Prices', 'सभी मंडी भाव देखें')}
                   </button>
                 </div>
               ) : (
                 <>
-                  {/* Section 1: Himachal Pradesh Reference Prices */}
+                  {/* Section 1: Himachal Pradesh Mandi Prices */}
                   {referenceData.himachalPradesh.length > 0 && (
                     <section
                       className="space-y-4"
@@ -463,10 +452,7 @@ export function MandiPricesPage({ language }: { language: Language }) {
                     >
                       <div className="flex flex-wrap items-end justify-between gap-2 border-b border-[#e3dfc8] pb-3">
                         <div>
-                          <p className="eyebrow">
-                            {text(language, 'Reference Prices · Himachal Pradesh', 'संदर्भ भाव · हिमाचल प्रदेश')}
-                          </p>
-                          <h2 className="mt-0.5 text-xl font-extrabold text-[#21432c]">
+                          <h2 className="text-xl font-extrabold text-[#21432c]">
                             {language === 'hi'
                               ? referenceData.himachalMeta.titleHi
                               : referenceData.himachalMeta.titleEn}
@@ -509,9 +495,6 @@ export function MandiPricesPage({ language }: { language: Language }) {
                                   {text(language, 'Himachal Pradesh', 'हिमाचल प्रदेश')}
                                 </p>
                               </div>
-                              <span className="text-[11px] font-bold uppercase tracking-wider text-[#7f6a2e]">
-                                {text(language, 'Reference Price', 'संदर्भ भाव')}
-                              </span>
                             </div>
 
                             <div className="grid grid-cols-3 gap-2 pt-3.5 tabular-nums">
@@ -538,7 +521,7 @@ export function MandiPricesPage({ language }: { language: Language }) {
                     </section>
                   )}
 
-                  {/* Section 2: All-India Reference Prices */}
+                  {/* Section 2: All-India Mandi Prices */}
                   {referenceData.allIndia.length > 0 && (
                     <section
                       className="space-y-4"
@@ -546,10 +529,7 @@ export function MandiPricesPage({ language }: { language: Language }) {
                     >
                       <div className="flex flex-wrap items-end justify-between gap-2 border-b border-[#e3dfc8] pb-3">
                         <div>
-                          <p className="eyebrow">
-                            {text(language, 'Reference Prices · National', 'संदर्भ भाव · राष्ट्रीय')}
-                          </p>
-                          <h2 className="mt-0.5 text-xl font-extrabold text-[#21432c]">
+                          <h2 className="text-xl font-extrabold text-[#21432c]">
                             {language === 'hi'
                               ? referenceData.allIndiaMeta.titleHi
                               : referenceData.allIndiaMeta.titleEn}
@@ -587,8 +567,7 @@ export function MandiPricesPage({ language }: { language: Language }) {
                                 {language === 'hi' ? item.cropHindi : item.crop}
                               </h3>
                               <p className="text-xs text-[#647364]">
-                                {language === 'hi' ? item.crop : item.cropHindi} ·{' '}
-                                {text(language, 'Reference Price', 'संदर्भ भाव')}
+                                {language === 'hi' ? item.crop : item.cropHindi}
                               </p>
                             </div>
                             <div className="rounded-xl bg-[#edf3e2] px-3.5 py-2.5 text-right tabular-nums shrink-0">
@@ -603,15 +582,12 @@ export function MandiPricesPage({ language }: { language: Language }) {
                     </section>
                   )}
 
-                  <p className="rounded-xl border border-[#e3dfc8] bg-[#f8f7ef] px-4 py-3 text-xs leading-5 text-[#5a695a]">
-                    <strong className="text-[#21432c]">
-                      {text(language, 'Notice:', 'सूचना:')}
-                    </strong>{' '}
+                  <p className="text-xs leading-5 text-[#6b786a]">
                     {language === 'hi' ? referenceData.noticeHindi : referenceData.notice}{' '}
                     {text(
                       language,
-                      'These are researched Reference Prices, not live or real-time rates.',
-                      'ये शोध किए गए संदर्भ भाव हैं, लाइव या रीयल-टाइम भाव नहीं हैं।',
+                      'Displayed rates are published snapshot figures for the reporting dates shown above, not real-time feeds.',
+                      'ऊपर दिए गए भाव दर्शाई गई रिपोर्टिंग तारीख़ों के प्रकाशित आंकड़े हैं, रीयल-टाइम फ़ीड नहीं।',
                     )}
                   </p>
                 </>
