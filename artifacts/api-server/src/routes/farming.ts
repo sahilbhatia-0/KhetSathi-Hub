@@ -2,7 +2,6 @@ import { Router, type IRouter } from "express";
 import {
   GetCropAdviceBody,
   GetCropAdviceResponse,
-  GetWeatherQueryParams,
   GetWeatherResponse,
   ListCropGuidesResponse,
   SearchMandiPricesResponse,
@@ -490,15 +489,25 @@ function buildWeatherFarmingTip(params: {
   };
 }
 
+const WeatherLocationQueryParams = z.object({
+  location: z.string().trim().max(100).optional(),
+});
+
 router.get("/weather", weatherLimiter, async (req, res): Promise<void> => {
-  const parsed = GetWeatherQueryParams.safeParse(req.query);
+  const parsed = WeatherLocationQueryParams.safeParse(req.query);
   if (!parsed.success) {
     res.status(400).json({ error: "Enter a city name to look up its weather." });
     return;
   }
 
+  const rawLocation = parsed.data.location ?? "";
+  if (rawLocation.length === 1) {
+    res.status(400).json({ error: "Enter at least 2 characters for the city name." });
+    return;
+  }
+
   try {
-    const locationInput = parsed.data.location.trim();
+    const locationInput = rawLocation || "Shimla";
     const coordinates = locationInput.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
     let latitude: number;
     let longitude: number;
@@ -569,10 +578,10 @@ router.get("/weather", weatherLimiter, async (req, res): Promise<void> => {
 
     const temperatureCelsius = safeFinite(weather.current.temperature_2m);
     const feelsLikeCelsius = safeFinite(weather.current.apparent_temperature, temperatureCelsius);
-    const humidityPercent = safeFinite(weather.current.relative_humidity_2m);
+    const humidityPercent = Math.round(safeFinite(weather.current.relative_humidity_2m));
     const windKph = safeFinite(weather.current.wind_speed_10m);
-    const currentWeatherCode = safeFinite(weather.current.weather_code, -1);
-    const currentRainChancePercent = safeFinite(weather.daily.precipitation_probability_max?.[0], 0);
+    const currentWeatherCode = Math.round(safeFinite(weather.current.weather_code, -1));
+    const currentRainChancePercent = Math.round(safeFinite(weather.daily.precipitation_probability_max?.[0], 0));
     const tip = buildWeatherFarmingTip({
       temp: temperatureCelsius,
       rainChance: currentRainChancePercent,
@@ -593,14 +602,14 @@ router.get("/weather", weatherLimiter, async (req, res): Promise<void> => {
       farmingTipHindi: tip.hindi,
       observedAt: weather.current.time,
       forecast: weather.daily.time.map((date, index) => {
-        const condition = weatherCondition(safeFinite(weather.daily!.weather_code?.[index], -1));
+        const condition = weatherCondition(Math.round(safeFinite(weather.daily!.weather_code?.[index], -1)));
         return {
           date,
           conditionEnglish: condition.english,
           conditionHindi: condition.hindi,
           minCelsius: safeFinite(weather.daily!.temperature_2m_min?.[index]),
           maxCelsius: safeFinite(weather.daily!.temperature_2m_max?.[index]),
-          rainChancePercent: safeFinite(weather.daily!.precipitation_probability_max?.[index], 0),
+          rainChancePercent: Math.round(safeFinite(weather.daily!.precipitation_probability_max?.[index], 0)),
         };
       }),
       source: "Open-Meteo",

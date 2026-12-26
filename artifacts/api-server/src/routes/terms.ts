@@ -1,7 +1,7 @@
 import { Router, type IRouter } from "express";
 import { getAuth } from "@clerk/express";
 import { z } from "zod/v4";
-import { getLatestTermsAcceptance, recordTermsAcceptance } from "../lib/store";
+import { DatabaseUnavailableError, getLatestTermsAcceptance, recordTermsAcceptance } from "../lib/store";
 import { createRateLimiter } from "../middlewares/rateLimit";
 
 const router: IRouter = Router();
@@ -51,6 +51,10 @@ router.get("/terms-acceptance", termsLimiter, async (req, res): Promise<void> =>
         : null,
     });
   } catch (err) {
+    if (err instanceof DatabaseUnavailableError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
     req.log.error({ err: { name: (err as Error)?.name, message: (err as Error)?.message } }, "Failed to read terms acceptance");
     res.status(500).json({ error: "Could not load terms acceptance status." });
   }
@@ -87,6 +91,10 @@ router.post("/terms-acceptance", termsLimiter, async (req, res): Promise<void> =
       acceptedAt: saved.acceptedAt,
     });
   } catch (err) {
+    if (err instanceof DatabaseUnavailableError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
     req.log.error({ err: { name: (err as Error)?.name, message: (err as Error)?.message } }, "Failed to save terms acceptance");
     res.status(500).json({ error: "Could not save Terms & Conditions acceptance." });
   }

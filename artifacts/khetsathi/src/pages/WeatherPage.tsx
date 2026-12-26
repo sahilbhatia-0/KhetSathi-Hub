@@ -73,6 +73,8 @@ export function WeatherPage({ language }: { language: Language }) {
   const handleUseMyLocation = () => {
     setLocationError(null);
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setCity('Shimla');
+      setSearch('Shimla');
       setLocationError(
         text(
           language,
@@ -95,20 +97,22 @@ export function WeatherPage({ language }: { language: Language }) {
       },
       (geoErr) => {
         setLocating(false);
+        setCity('Shimla');
+        setSearch('Shimla');
         if (geoErr.code === geoErr.PERMISSION_DENIED) {
           setLocationError(
             text(
               language,
-              'Location permission was denied. Please allow location access or search your city manually.',
-              'लोकेशन की अनुमति नहीं मिली। कृपया अनुमति दें या अपना शहर खोजें।',
+              'Location permission was denied. Showing default weather for Shimla instead — you can also search your city manually.',
+              'लोकेशन की अनुमति नहीं मिली। शिमला का डिफ़ॉल्ट मौसम दिखाया जा रहा है — आप अपना शहर भी खोज सकते हैं।',
             ),
           );
         } else {
           setLocationError(
             text(
               language,
-              'Could not detect your current location right now. Please search your city manually.',
-              'अभी आपकी लोकेशन पता नहीं चल सकी। कृपया अपना शहर खोजें।',
+              'Could not detect your current location right now. Showing default weather for Shimla instead.',
+              'अभी आपकी लोकेशन पता नहीं चल सकी। शिमला का डिफ़ॉल्ट मौसम दिखाया जा रहा है।',
             ),
           );
         }

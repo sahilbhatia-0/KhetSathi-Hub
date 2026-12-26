@@ -2,6 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+if (process.env.VERCEL && !process.env.NODE_ENV) {
+  process.env.NODE_ENV = "production";
+}
+
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const candidatePaths = [
   path.resolve(currentDir, "../../../.env"),

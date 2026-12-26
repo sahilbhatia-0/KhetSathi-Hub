@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { z } from "zod/v4";
-import { saveContactMessage } from "../lib/store";
+import { DatabaseUnavailableError, saveContactMessage } from "../lib/store";
 import { createRateLimiter } from "../middlewares/rateLimit";
 
 const router: IRouter = Router();
@@ -36,7 +36,11 @@ router.post("/contact", contactLimiter, async (req, res): Promise<void> => {
       message: "Your message has been received. Thank you for writing to KhetSathi.",
     });
   } catch (err) {
-    req.log.error({ err }, "Failed to save contact message");
+    if (err instanceof DatabaseUnavailableError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    req.log.error({ err: { name: (err as Error)?.name, message: (err as Error)?.message } }, "Failed to save contact message");
     res.status(500).json({ error: "Could not submit your message right now. Please try again." });
   }
 });

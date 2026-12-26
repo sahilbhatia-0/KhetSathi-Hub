@@ -216,9 +216,13 @@ export class ResponseParseError extends Error {
     cause: unknown,
     requestInfo: { method: string; url: string },
   ) {
+    const trimmed = rawBody.trimStart().toLowerCase();
+    const isHtml = trimmed.startsWith("<!doctype html") || trimmed.startsWith("<html");
     super(
-      `Failed to parse response from ${requestInfo.method} ${response.url || requestInfo.url} ` +
-        `(${response.status} ${response.statusText}) as JSON`,
+      isHtml
+        ? `Backend API returned HTML instead of JSON for ${requestInfo.method} ${response.url || requestInfo.url}. Please verify /api routing and Vercel Root Directory.`
+        : `Failed to parse response from ${requestInfo.method} ${response.url || requestInfo.url} ` +
+            `(${response.status} ${response.statusText}) as JSON`,
     );
     Object.setPrototypeOf(this, new.target.prototype);
 

@@ -108,31 +108,32 @@ app.use(express.json({ limit: "100kb" }));
 app.use(express.urlencoded({ extended: true, limit: "100kb" }));
 
 if (process.env.CLERK_SECRET_KEY) {
-  app.use(
-    "/api",
-    clerkMiddleware((req) => {
-      const explicitPk = process.env.CLERK_PUBLISHABLE_KEY?.trim();
-      const hasValidExplicitPk = Boolean(
-        explicitPk && (explicitPk.startsWith("pk_test_") || explicitPk.startsWith("pk_live_")),
-      );
-      let publishableKey: string | undefined = hasValidExplicitPk ? explicitPk : undefined;
-      if (!publishableKey) {
-        try {
-          publishableKey = publishableKeyFromHost(getClerkProxyHost(req) ?? "", explicitPk);
-        } catch {
-          publishableKey = explicitPk;
-        }
+  const scopedClerkMiddleware = clerkMiddleware((req) => {
+    const explicitPk =
+      process.env.CLERK_PUBLISHABLE_KEY?.trim() ||
+      process.env.VITE_CLERK_PUBLISHABLE_KEY?.trim();
+    const hasValidExplicitPk = Boolean(
+      explicitPk && (explicitPk.startsWith("pk_test_") || explicitPk.startsWith("pk_live_")),
+    );
+    let publishableKey: string | undefined = hasValidExplicitPk ? explicitPk : undefined;
+    if (!publishableKey) {
+      try {
+        publishableKey = publishableKeyFromHost(getClerkProxyHost(req) ?? "", explicitPk);
+      } catch {
+        publishableKey = explicitPk;
       }
-      const rawProxyUrl = process.env.VITE_CLERK_PROXY_URL?.trim();
-      const useProxy = Boolean(rawProxyUrl && !publishableKey?.startsWith("pk_test_"));
+    }
+    const rawProxyUrl = process.env.VITE_CLERK_PROXY_URL?.trim();
+    const useProxy = Boolean(rawProxyUrl && !publishableKey?.startsWith("pk_test_"));
 
-      return {
-        secretKey: process.env.CLERK_SECRET_KEY,
-        publishableKey,
-        ...(useProxy ? { proxyUrl: rawProxyUrl } : {}),
-      };
-    }),
-  );
+    return {
+      secretKey: process.env.CLERK_SECRET_KEY,
+      publishableKey,
+      ...(useProxy ? { proxyUrl: rawProxyUrl } : {}),
+    };
+  });
+
+  app.use(["/api/my-farm", "/api/terms-acceptance"], scopedClerkMiddleware);
 }
 
 app.use("/api", router);
@@ -147,13 +148,19 @@ app.use((err: unknown, req: Request, res: Response, next: NextFunction): void =>
     return;
   }
 
-  const errObj = err as { type?: string; status?: number; statusCode?: number };
+  const errObj = err as { type?: string; status?: number; statusCode?: number; code?: string; message?: string };
   if (errObj?.type === "entity.parse.failed" || (err instanceof SyntaxError && errObj?.status === 400)) {
     res.status(400).json({ error: "Invalid JSON request body." });
     return;
   }
   if (errObj?.type === "entity.too.large" || errObj?.status === 413 || errObj?.statusCode === 413) {
     res.status(413).json({ error: "Request payload is too large." });
+    return;
+  }
+  if (errObj?.code === "DATABASE_UNAVAILABLE" || errObj?.status === 503 || errObj?.statusCode === 503) {
+    res.status(503).json({
+      error: errObj.message || "Database is temporarily unavailable. Please verify DATABASE_URL.",
+    });
     return;
   }
 

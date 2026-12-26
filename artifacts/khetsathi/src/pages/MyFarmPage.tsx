@@ -113,6 +113,9 @@ export function MyFarmPage({ language }: { language: Language }) {
           notes: notes.trim(),
         }),
       });
+      if (!created || typeof created.id !== 'number') {
+        throw new Error('Could not save crop: unexpected server response.');
+      }
       setCrops((prev) => [...prev, created]);
       setActivityCropId(created.id);
       setCropName('');
@@ -142,8 +145,12 @@ export function MyFarmPage({ language }: { language: Language }) {
         return next;
       });
       setActivities((prev) => prev.filter((a) => a.cropId !== id));
-    } catch {
-      setError(text(language, 'Could not delete crop record.', 'फसल रिकॉर्ड हटाया नहीं जा सका।'));
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : text(language, 'Could not delete crop record.', 'फसल रिकॉर्ड हटाया नहीं जा सका।'),
+      );
     }
   };
 
@@ -177,8 +184,12 @@ export function MyFarmPage({ language }: { language: Language }) {
         body: JSON.stringify({ completed: !act.completed }),
       });
       setActivities((prev) => prev.map((a) => (a.id === act.id ? updated : a)));
-    } catch {
-      setError(text(language, 'Could not update task.', 'कार्य अपडेट नहीं हो सका।'));
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : text(language, 'Could not update task.', 'कार्य अपडेट नहीं हो सका।'),
+      );
     }
   };
 
@@ -186,8 +197,12 @@ export function MyFarmPage({ language }: { language: Language }) {
     try {
       await apiFetch(`/api/my-farm/activities/${id}`, { method: 'DELETE' });
       setActivities((prev) => prev.filter((a) => a.id !== id));
-    } catch {
-      setError(text(language, 'Could not remove task.', 'कार्य हटाया नहीं जा सका।'));
+    } catch (err) {
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : text(language, 'Could not remove task.', 'कार्य हटाया नहीं जा सका।'),
+      );
     }
   };
 

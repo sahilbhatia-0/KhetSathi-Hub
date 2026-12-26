@@ -27,14 +27,40 @@ const memoryTermsAcceptances = new Map<string, TermsAcceptance[]>();
 let memorySeq = 1;
 let dbFallbackWarned = false;
 
-const isProdRuntime = process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL);
+export class DatabaseUnavailableError extends Error {
+  readonly code = "DATABASE_UNAVAILABLE";
+  readonly status = 503;
+
+  constructor(message = "Database is temporarily unavailable. Please try again shortly.") {
+    super(message);
+    this.name = "DatabaseUnavailableError";
+  }
+}
+
+function isProdRuntime(): boolean {
+  return process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL);
+}
+
+function assertDatabaseReady(): boolean {
+  if (isDatabaseConnected && db) {
+    return true;
+  }
+  if (isProdRuntime()) {
+    throw new DatabaseUnavailableError(
+      "Database is not configured on this server. Please set DATABASE_URL in your deployment environment variables.",
+    );
+  }
+  return false;
+}
 
 function handleDbError(operation: string, err: unknown): void {
   const errObj = err as { code?: string; name?: string; message?: string };
   const detail = errObj?.code ? `${errObj.code}` : errObj?.name ?? "db_error";
   console.error(`[KhetSathi DB] ${operation} failed (${detail}).`);
-  if (isProdRuntime) {
-    throw err;
+  if (isProdRuntime()) {
+    throw new DatabaseUnavailableError(
+      "Could not reach the database right now. Please try again in a moment.",
+    );
   }
   if (!dbFallbackWarned) {
     dbFallbackWarned = true;
@@ -71,7 +97,7 @@ export async function listFarmData(ownerId: string): Promise<{
   crops: FarmCrop[];
   activities: FarmActivity[];
 }> {
-  if (isDatabaseConnected && db) {
+  if (assertDatabaseReady() && db) {
     try {
       const crops = await db
         .select()
@@ -107,7 +133,7 @@ export async function createFarmCrop(
     notes: string;
   },
 ): Promise<FarmCrop> {
-  if (isDatabaseConnected && db) {
+  if (assertDatabaseReady() && db) {
     try {
       const [created] = await db
         .insert(farmCropsTable)
@@ -144,7 +170,7 @@ export async function updateFarmCrop(
     notes: string;
   }>,
 ): Promise<FarmCrop | null> {
-  if (isDatabaseConnected && db) {
+  if (assertDatabaseReady() && db) {
     try {
       const [updated] = await db
         .update(farmCropsTable)
@@ -167,7 +193,7 @@ export async function updateFarmCrop(
 }
 
 export async function deleteFarmCrop(ownerId: string, id: number): Promise<boolean> {
-  if (isDatabaseConnected && db) {
+  if (assertDatabaseReady() && db) {
     try {
       await db
         .delete(farmActivitiesTable)
@@ -204,7 +230,7 @@ export async function createFarmActivity(
     notes: string;
   },
 ): Promise<FarmActivity | null> {
-  if (isDatabaseConnected && db) {
+  if (assertDatabaseReady() && db) {
     try {
       const [ownedCrop] = await db
         .select({ id: farmCropsTable.id })
@@ -251,7 +277,7 @@ export async function updateFarmActivity(
     notes: string;
   }>,
 ): Promise<FarmActivity | null> {
-  if (isDatabaseConnected && db) {
+  if (assertDatabaseReady() && db) {
     try {
       const [updated] = await db
         .update(farmActivitiesTable)
@@ -274,7 +300,7 @@ export async function updateFarmActivity(
 }
 
 export async function deleteFarmActivity(ownerId: string, id: number): Promise<boolean> {
-  if (isDatabaseConnected && db) {
+  if (assertDatabaseReady() && db) {
     try {
       const deleted = await db
         .delete(farmActivitiesTable)
@@ -299,7 +325,7 @@ export async function saveContactMessage(input: {
   subject: string;
   message: string;
 }): Promise<{ id: number }> {
-  if (isDatabaseConnected && db) {
+  if (assertDatabaseReady() && db) {
     try {
       const [created] = await db
         .insert(contactMessagesTable)
@@ -324,7 +350,7 @@ export async function recordTermsAcceptance(input: {
   const acceptedAt = new Date();
   const source = input.source ?? "signup";
 
-  if (isDatabaseConnected && db) {
+  if (assertDatabaseReady() && db) {
     try {
       const [created] = await db
         .insert(termsAcceptancesTable)
@@ -356,7 +382,7 @@ export async function recordTermsAcceptance(input: {
 }
 
 export async function getLatestTermsAcceptance(userId: string): Promise<TermsAcceptance | null> {
-  if (isDatabaseConnected && db) {
+  if (assertDatabaseReady() && db) {
     try {
       const [row] = await db
         .select()

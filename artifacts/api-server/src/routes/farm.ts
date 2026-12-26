@@ -2,6 +2,7 @@ import { Router, type IRouter, type Request, type Response } from "express";
 import { z } from "zod/v4";
 import { createRateLimiter } from "../middlewares/rateLimit";
 import {
+  DatabaseUnavailableError,
   createFarmActivity,
   createFarmCrop,
   deleteFarmActivity,
@@ -97,6 +98,10 @@ router.get("/my-farm", async (req, res): Promise<void> => {
     const data = await listFarmData(ownerId);
     res.json(data);
   } catch (err) {
+    if (err instanceof DatabaseUnavailableError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
     req.log.error({ err: { name: (err as Error)?.name, message: (err as Error)?.message } }, "Failed to fetch farm data");
     res.status(500).json({ error: "Could not load your farm records." });
   }
@@ -116,6 +121,10 @@ router.post("/my-farm/crops", async (req, res): Promise<void> => {
     const crop = await createFarmCrop(ownerId, parsed.data);
     res.status(201).json(crop);
   } catch (err) {
+    if (err instanceof DatabaseUnavailableError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
     req.log.error({ err: { name: (err as Error)?.name, message: (err as Error)?.message } }, "Failed to create farm crop");
     res.status(500).json({ error: "Could not save crop record." });
   }
@@ -145,6 +154,10 @@ router.patch("/my-farm/crops/:id", async (req, res): Promise<void> => {
     }
     res.json(updated);
   } catch (err) {
+    if (err instanceof DatabaseUnavailableError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
     req.log.error({ err: { name: (err as Error)?.name, message: (err as Error)?.message } }, "Failed to update farm crop");
     res.status(500).json({ error: "Could not update crop record." });
   }
@@ -168,6 +181,10 @@ router.delete("/my-farm/crops/:id", async (req, res): Promise<void> => {
     }
     res.json({ ok: true });
   } catch (err) {
+    if (err instanceof DatabaseUnavailableError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
     req.log.error({ err: { name: (err as Error)?.name, message: (err as Error)?.message } }, "Failed to delete farm crop");
     res.status(500).json({ error: "Could not delete crop record." });
   }
@@ -191,6 +208,10 @@ router.post("/my-farm/activities", async (req, res): Promise<void> => {
     }
     res.status(201).json(activity);
   } catch (err) {
+    if (err instanceof DatabaseUnavailableError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
     req.log.error({ err: { name: (err as Error)?.name, message: (err as Error)?.message } }, "Failed to create farm activity");
     res.status(500).json({ error: "Could not save farming activity." });
   }
@@ -220,6 +241,10 @@ router.patch("/my-farm/activities/:id", async (req, res): Promise<void> => {
     }
     res.json(updated);
   } catch (err) {
+    if (err instanceof DatabaseUnavailableError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
     req.log.error({ err: { name: (err as Error)?.name, message: (err as Error)?.message } }, "Failed to update farm activity");
     res.status(500).json({ error: "Could not update activity." });
   }
@@ -243,6 +268,10 @@ router.delete("/my-farm/activities/:id", async (req, res): Promise<void> => {
     }
     res.json({ ok: true });
   } catch (err) {
+    if (err instanceof DatabaseUnavailableError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
     req.log.error({ err: { name: (err as Error)?.name, message: (err as Error)?.message } }, "Failed to delete farm activity");
     res.status(500).json({ error: "Could not delete activity." });
   }
