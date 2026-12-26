@@ -35,6 +35,35 @@ function isValidEmail(value: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 }
 
+function normalizePhoneNumber(raw: string): string | null {
+  const cleaned = raw.trim().replace(/[\s\-()]/g, '');
+  if (/^\+[1-9]\d{6,14}$/.test(cleaned)) {
+    return cleaned;
+  }
+  if (/^[6-9]\d{9}$/.test(cleaned)) {
+    return `+91${cleaned}`;
+  }
+  return null;
+}
+
+function formatClerkFields(fields: string[], language: Language): string {
+  const labels: Record<string, { en: string; hi: string }> = {
+    email_address: { en: 'email address', hi: 'ईमेल पता' },
+    phone_number: { en: 'phone number', hi: 'मोबाइल नंबर' },
+    password: { en: 'password', hi: 'पासवर्ड' },
+    username: { en: 'username', hi: 'यूज़रनेम' },
+    first_name: { en: 'first name', hi: 'पहला नाम' },
+    last_name: { en: 'last name', hi: 'अंतिम नाम' },
+    legal_accepted: { en: 'terms acceptance', hi: 'नियम स्वीकृति' },
+  };
+  return fields
+    .map((field) => {
+      const entry = labels[field];
+      return entry ? text(language, entry.en, entry.hi) : field.replace(/_/g, ' ');
+    })
+    .join(', ');
+}
+
 function getClerkErrorMessage(error: unknown, fallback: string): string {
   if (!error) return fallback;
   if (typeof error === 'object') {
@@ -380,6 +409,17 @@ function ErrorBanner({ message }: { message: string }) {
     >
       <CircleAlert size={15} className="mt-0.5 shrink-0" />
       <span>{message}</span>
+    </div>
+  );
+}
+
+function NoticeBanner({ message }: { message: string }) {
+  return (
+    <div
+      role="status"
+      className="rounded-xl border border-[#c6dcc8] bg-[#eef6ee]/95 px-3 py-2.5 text-xs leading-5 text-[#1f4d2c]"
+    >
+      {message}
     </div>
   );
 }
@@ -783,16 +823,19 @@ function SignUpForm({
 }) {
   const { signUp, fetchStatus } = useSignUp();
   const [, setLocation] = useLocation();
-  const [step, setStep] = useState<'details' | 'verify'>('details');
+  const [step, setStep] = useState<'details' | 'verify-email' | 'phone' | 'verify-phone'>('details');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [code, setCode] = useState('');
+  const [phoneCode, setPhoneCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const busy = submitting || fetchStatus === 'fetching';
 
@@ -820,9 +863,156 @@ function SignUpForm({
     setLocation('/');
   };
 
+  const resetSignUp = async () => {
+    setError(null);
+    setNotice(null);
+    setCode('');
+    setPhoneCode('');
+    try {
+      await signUp.reset();
+    } catch {
+      // Safe to return to details even if local state is already empty
+    }
+    setStep('details');
+  };
+
+  const sendEmailVerification = async (isResend = false): Promise<boolean> => {
+    const { error: sendError } = await signUp.verifications.sendEmailCode();
+    if (sendError) {
+      setError(
+        getClerkErrorMessage(
+          sendError,
+          text(language, 'Could not send verification email code.', 'सत्यापन कोड नहीं भेजा जा सका।'),
+        ),
+      );
+      return false;
+    }
+    setCode('');
+    setStep('verify-email');
+    if (isResend) {
+      setNotice(
+        text(
+          language,
+          'A new verification code has been sent to your email.',
+          'आपके ईमेल पर नया सत्यापन कोड भेजा गया है।',
+        ),
+      );
+    }
+    return true;
+  };
+
+  const sendPhoneVerification = async (isResend = false): Promise<boolean> => {
+    const { error: sendError } = await signUp.verifications.sendPhoneCode();
+    if (sendError) {
+      setError(
+        getClerkErrorMessage(
+          sendError,
+          text(
+            language,
+            'Could not send SMS verification code. Please check the phone number and try again.',
+            'SMS सत्यापन कोड नहीं भेजा जा सका। कृपया मोबाइल नंबर जाँचें और फिर कोशिश करें।',
+          ),
+        ),
+      );
+      return false;
+    }
+    setPhoneCode('');
+    setStep('verify-phone');
+    if (isResend) {
+      setNotice(
+        text(
+          language,
+          'A new verification code has been sent to your phone.',
+          'आपके मोबाइल नंबर पर नया सत्यापन कोड भेजा गया है।',
+        ),
+      );
+    }
+    return true;
+  };
+
+  const advanceSignUpFlow = async (currentStep: typeof step) => {
+    if (signUp.status === 'complete') {
+      await finalizeAndPersist();
+      return;
+    }
+
+    if (signUp.status === 'abandoned') {
+      await resetSignUp();
+      setError(
+        text(
+          language,
+          'Your signup session expired. Please submit your details again.',
+          'आपका पंजीकरण सत्र समाप्त हो गया। कृपया अपनी जानकारी फिर से भरें।',
+        ),
+      );
+      return;
+    }
+
+    const unverified = signUp.unverifiedFields ?? [];
+    const missing = signUp.missingFields ?? [];
+
+    if (unverified.includes('email_address')) {
+      if (currentStep === 'verify-email') {
+        setError(
+          text(
+            language,
+            'Email verification is still pending. Please check your latest code and try again.',
+            'ईमेल सत्यापन अभी पूरा नहीं हुआ है। कृपया अपना नया कोड जाँचकर फिर कोशिश करें।',
+          ),
+        );
+        return;
+      }
+      await sendEmailVerification(false);
+      return;
+    }
+
+    if (missing.includes('phone_number')) {
+      setNotice(null);
+      setStep('phone');
+      return;
+    }
+
+    if (unverified.includes('phone_number')) {
+      if (currentStep === 'verify-phone') {
+        setError(
+          text(
+            language,
+            'Phone verification is still pending. Please check your latest SMS code and try again.',
+            'मोबाइल सत्यापन अभी पूरा नहीं हुआ है। कृपया नया SMS कोड जाँचकर फिर कोशिश करें।',
+          ),
+        );
+        return;
+      }
+      await sendPhoneVerification(false);
+      return;
+    }
+
+    const remaining = [...new Set([...missing, ...unverified])];
+    if (remaining.length > 0) {
+      const fieldNames = formatClerkFields(remaining, language);
+      setError(
+        text(
+          language,
+          `Account setup still requires: ${fieldNames}.`,
+          `खाता पूरा करने के लिए अभी ये जानकारी आवश्यक है: ${fieldNames}।`,
+        ),
+      );
+      return;
+    }
+
+    setError(
+      text(
+        language,
+        'Account setup could not be finalized. Please start over and try again.',
+        'खाता पूरा नहीं हो सका। कृपया फिर से शुरुआत करें।',
+      ),
+    );
+  };
+
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setError(null);
+    setNotice(null);
 
     if (!acceptedTerms) {
       setError(
@@ -877,33 +1067,7 @@ function SignUpForm({
         return;
       }
 
-      if (signUp.status === 'complete') {
-        await finalizeAndPersist();
-        return;
-      }
-
-      if (signUp.unverifiedFields.includes('email_address')) {
-        const { error: sendError } = await signUp.verifications.sendEmailCode();
-        if (sendError) {
-          setError(
-            getClerkErrorMessage(
-              sendError,
-              text(language, 'Could not send verification email code.', 'सत्यापन कोड नहीं भेजा जा सका।'),
-            ),
-          );
-          return;
-        }
-        setStep('verify');
-        return;
-      }
-
-      setError(
-        text(
-          language,
-          'Please complete all required account details to continue.',
-          'आगे बढ़ने के लिए कृपया सभी आवश्यक जानकारी भरें।',
-        ),
-      );
+      await advanceSignUpFlow('details');
     } catch (err) {
       setError(
         getClerkErrorMessage(
@@ -916,9 +1080,10 @@ function SignUpForm({
     }
   };
 
-  const handleVerifyCode = async (event: FormEvent) => {
+  const handleVerifyEmailCode = async (event: FormEvent) => {
     event.preventDefault();
     setError(null);
+    setNotice(null);
 
     if (code.trim().length < 4) {
       setError(text(language, 'Please enter the verification code from your email.', 'कृपया ईमेल पर मिला सत्यापन कोड लिखें।'));
@@ -941,17 +1106,7 @@ function SignUpForm({
         return;
       }
 
-      if (signUp.status === 'complete') {
-        await finalizeAndPersist();
-      } else {
-        setError(
-          text(
-            language,
-            'Verification succeeded, but account setup needs one more step. Please try again.',
-            'सत्यापन पूरा हुआ, कृपया फिर से प्रयास करें।',
-          ),
-        );
-      }
+      await advanceSignUpFlow('verify-email');
     } catch (err) {
       setError(
         getClerkErrorMessage(
@@ -964,9 +1119,117 @@ function SignUpForm({
     }
   };
 
-  if (step === 'verify') {
+  const handlePhoneSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    setError(null);
+    setNotice(null);
+
+    const normalized = normalizePhoneNumber(phoneNumber);
+    if (!normalized) {
+      setError(
+        text(
+          language,
+          'Please enter a valid mobile number with country code (for example, +919876543210).',
+          'कृपया देश कोड सहित सही मोबाइल नंबर लिखें (जैसे +919876543210)।',
+        ),
+      );
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const { error: updateError } = await signUp.update({
+        phoneNumber: normalized,
+      });
+
+      if (updateError) {
+        setError(
+          getClerkErrorMessage(
+            updateError,
+            text(language, 'Could not save phone number. Please check and try again.', 'मोबाइल नंबर सेव नहीं हो सका। जाँचकर फिर कोशिश करें।'),
+          ),
+        );
+        return;
+      }
+
+      setPhoneNumber(normalized);
+      await advanceSignUpFlow('phone');
+    } catch (err) {
+      setError(
+        getClerkErrorMessage(
+          err,
+          text(language, 'Unable to save phone number right now. Please try again.', 'अभी मोबाइल नंबर सेव नहीं हो सका। फिर कोशिश करें।'),
+        ),
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleVerifyPhoneCode = async (event: FormEvent) => {
+    event.preventDefault();
+    setError(null);
+    setNotice(null);
+
+    if (phoneCode.trim().length < 4) {
+      setError(text(language, 'Please enter the verification code sent to your phone.', 'कृपया अपने मोबाइल पर आया सत्यापन कोड लिखें।'));
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const { error: verifyError } = await signUp.verifications.verifyPhoneCode({
+        code: phoneCode.trim(),
+      });
+
+      if (verifyError) {
+        setError(
+          getClerkErrorMessage(
+            verifyError,
+            text(language, 'That SMS code is invalid or expired.', 'यह SMS कोड गलत या पुराना है।'),
+          ),
+        );
+        return;
+      }
+
+      await advanceSignUpFlow('verify-phone');
+    } catch (err) {
+      setError(
+        getClerkErrorMessage(
+          err,
+          text(language, 'Could not verify phone code. Please try again.', 'मोबाइल कोड सत्यापित नहीं हो सका। फिर कोशिश करें।'),
+        ),
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResendEmail = async () => {
+    setError(null);
+    setNotice(null);
+    setSubmitting(true);
+    try {
+      await sendEmailVerification(true);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResendPhone = async () => {
+    setError(null);
+    setNotice(null);
+    setSubmitting(true);
+    try {
+      await sendPhoneVerification(true);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (step === 'verify-email') {
     return (
-      <form onSubmit={handleVerifyCode} className="space-y-4" noValidate>
+      <form onSubmit={handleVerifyEmailCode} className="space-y-4" noValidate>
         <div>
           <h2 className="display-title text-xl font-extrabold text-[#163620]">
             {text(language, 'Verify Your Email', 'अपना ईमेल सत्यापित करें')}
@@ -990,6 +1253,7 @@ function SignUpForm({
           testId="input-signup-code"
         />
 
+        {notice && <NoticeBanner message={notice} />}
         {error && <ErrorBanner message={error} />}
 
         <button
@@ -999,16 +1263,144 @@ function SignUpForm({
           data-testid="button-verify-submit"
         >
           {busy && <Loader2 size={16} className="animate-spin" />}
-          {text(language, 'Verify & Create Account', 'सत्यापित करें और खाता बनाएँ')}
+          {text(language, 'Verify Email', 'ईमेल सत्यापित करें')}
+        </button>
+
+        <div className="flex items-center justify-between pt-0.5 text-xs">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleResendEmail()}
+            className="font-semibold text-[#235233] hover:underline underline-offset-4 disabled:opacity-60"
+          >
+            {text(language, 'Resend code', 'कोड फिर से भेजें')}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void resetSignUp()}
+            className="font-medium text-[#4b5f4e] hover:text-[#163620] hover:underline underline-offset-4 disabled:opacity-60"
+          >
+            {text(language, 'Start over', 'फिर से शुरू करें')}
+          </button>
+        </div>
+      </form>
+    );
+  }
+
+  if (step === 'phone') {
+    return (
+      <form onSubmit={handlePhoneSubmit} className="space-y-4" noValidate>
+        <div>
+          <h2 className="display-title text-xl font-extrabold text-[#163620]">
+            {text(language, 'Add Phone Number', 'मोबाइल नंबर जोड़ें')}
+          </h2>
+          <p className="mt-1 text-xs leading-5 text-[#4b5f4e]">
+            {text(
+              language,
+              'Your account requires a verified mobile number to finish registration.',
+              'पंजीकरण पूरा करने के लिए आपका मोबाइल नंबर सत्यापित करना आवश्यक है।',
+            )}
+          </p>
+        </div>
+
+        <FormInputField
+          id="ks-signup-phone"
+          label={text(language, 'Mobile Number', 'मोबाइल नंबर')}
+          type="tel"
+          value={phoneNumber}
+          onChange={setPhoneNumber}
+          placeholder="+919876543210"
+          autoComplete="tel"
+          testId="input-signup-phone"
+        />
+
+        {notice && <NoticeBanner message={notice} />}
+        {error && <ErrorBanner message={error} />}
+
+        <button
+          type="submit"
+          disabled={busy}
+          className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#1F5030] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#184126] disabled:opacity-60"
+          data-testid="button-phone-submit"
+        >
+          {busy && <Loader2 size={16} className="animate-spin" />}
+          {text(language, 'Send SMS Code', 'SMS कोड भेजें')}
         </button>
 
         <button
           type="button"
-          onClick={() => void signUp.verifications.sendEmailCode()}
-          className="block w-full text-center text-xs font-semibold text-[#235233] hover:underline underline-offset-4"
+          disabled={busy}
+          onClick={() => void resetSignUp()}
+          className="block w-full text-center text-xs font-medium text-[#4b5f4e] hover:text-[#163620] hover:underline underline-offset-4 disabled:opacity-60"
         >
-          {text(language, 'Resend code', 'कोड फिर से भेजें')}
+          {text(language, 'Start over', 'फिर से शुरू करें')}
         </button>
+      </form>
+    );
+  }
+
+  if (step === 'verify-phone') {
+    return (
+      <form onSubmit={handleVerifyPhoneCode} className="space-y-4" noValidate>
+        <div>
+          <h2 className="display-title text-xl font-extrabold text-[#163620]">
+            {text(language, 'Verify Your Phone', 'अपना मोबाइल सत्यापित करें')}
+          </h2>
+          <p className="mt-1 text-xs leading-5 text-[#4b5f4e]">
+            {text(
+              language,
+              `Enter the 6-digit SMS code sent to ${phoneNumber.trim() || 'your phone'}.`,
+              `${phoneNumber.trim() || 'आपके मोबाइल'} पर भेजा गया 6 अंकों का SMS कोड लिखें।`,
+            )}
+          </p>
+        </div>
+
+        <FormInputField
+          id="ks-verify-phone-code"
+          label={text(language, 'SMS Verification Code', 'SMS सत्यापन कोड')}
+          value={phoneCode}
+          onChange={setPhoneCode}
+          placeholder="123456"
+          autoComplete="one-time-code"
+          testId="input-signup-phone-code"
+        />
+
+        {notice && <NoticeBanner message={notice} />}
+        {error && <ErrorBanner message={error} />}
+
+        <button
+          type="submit"
+          disabled={busy}
+          className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#1F5030] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#184126] disabled:opacity-60"
+          data-testid="button-verify-phone-submit"
+        >
+          {busy && <Loader2 size={16} className="animate-spin" />}
+          {text(language, 'Verify & Create Account', 'सत्यापित करें और खाता बनाएँ')}
+        </button>
+
+        <div className="flex items-center justify-between pt-0.5 text-xs">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleResendPhone()}
+            className="font-semibold text-[#235233] hover:underline underline-offset-4 disabled:opacity-60"
+          >
+            {text(language, 'Resend code', 'कोड फिर से भेजें')}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setError(null);
+              setNotice(null);
+              setStep('phone');
+            }}
+            className="font-medium text-[#4b5f4e] hover:text-[#163620] hover:underline underline-offset-4 disabled:opacity-60"
+          >
+            {text(language, 'Change number', 'नंबर बदलें')}
+          </button>
+        </div>
       </form>
     );
   }
